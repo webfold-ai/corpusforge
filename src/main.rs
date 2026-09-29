@@ -1,30 +1,31 @@
-//! `corpusforge` — one CLI for the corpus-governance pipeline.
+//! `corpusforge` — CLI wrapper over the `corpusforge` library (`src/lib.rs`): parse args, call
+//! into the library, format output for a terminal / CI exit code. The actual scan/redact/extract/
+//! corpus mechanics live in the library so other Rust code can call them directly without a
+//! subprocess — see `src/lib.rs`'s module doc.
 //!
 //! ```text
 //! corpusforge scan    <path>            find secrets + PII (offline); exit 2 if any found  (CI gate)
 //! corpusforge redact  <in> [-o out]     replace every detected span with [ENTITY_TYPE]
-//! corpusforge extract <args…>           → extract4llm (PDF/web/HF/AU-open-data → text)
+//! corpusforge extract <args…>           PDF native (webfold::document → superdocuments::pdf); non-PDF → `webfold source` once W1–W7 land
 //! corpusforge ontology <args…>          → the ontology tagger
-//! corpusforge corpus  <in> <out> [opts] → normalize_selfdata.py (chunk → dedup → coreset)
+//! corpusforge corpus  <in> <out> [opts] chunk (webfold::chunk_markdown) → dedup → coreset (guardfold), native
+//! corpusforge adapt   <in> <out> --kind K --name N [opts] Auto trace JSONL → witness rows
 //! corpusforge aibom   [-o out]          → AI-BOM / SBOM generator
 //! corpusforge pipeline <src> <out>      extract → scan → redact → corpus → aibom, end to end
 //! ```
-//!
-//! `scan`/`redact` are native (link `pii-core`: regex+checksum, the trufflehog/rusty-hog-class secret
-//! detectors, and the identity denylist — all offline, NER off). Identity terms come from
-//! `PII_IDENTITY_FILE`/`PII_IDENTITY_TERMS` (see `pii-core::identity`). The extraction / ontology /
-//! corpus / AIBOM steps orchestrate the existing tools so this is the single entry point.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use pii_core::{merge_spans, Engine, IdentityList, PassConfig};
-use walkdir::WalkDir;
+use corpusforge::{orchestrate, Context, Result};
 
 #[derive(Parser)]
-#[command(name = "corpusforge", version, about = "Unified corpus-governance CLI (extract → scan/redact → ontology → corpus → AIBOM)")]
+#[command(
+    name = "corpusforge",
+    version,
+    about = "Unified corpus-governance CLI (extract → scan/redact → ontology → corpus → AIBOM)"
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -51,19 +52,49 @@ enum Cmd {
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
-    /// Extract documents → text via extract4llm (passes args through).
+    /// Extract documents → text. PDF goes native (`webfold::document::convert_bytes` →
+    /// `superdocuments::pdf` under the hood — the Ptyktos conversion substrate); non-PDF falls
+    /// through to the new `webfold source` dispatch once the W1–W7 migration lands. Until then
+    /// it shells out to the `extract4llm` CLI for non-PDF sources (honestly named, not hidden).
     Extract { args: Vec<String> },
     /// Tag chunks against the ontology (passes args through to the ontology tool).
     Ontology { args: Vec<String> },
-    /// Chunk → dedup → coreset a redacted corpus via normalize_selfdata.py.
+    /// Chunk → dedup → coreset a redacted corpus, natively: `webfold::chunk_markdown` (the
+    /// canonical Ptyktos boundary-respecting chunk reader) for chunking, exact-hash dedup, then
+    /// `guardfold`'s Jaccard sketch for a farthest-point (max-min diversity) coreset selection.
     Corpus {
-        /// Input dir (expects `*/parquet/*.parquet`) per the pipeline.
+        /// Input file.
         input: String,
-        /// Output dir.
+        /// Output file.
         out: String,
         /// Coreset fraction of unique chunks to keep (0 = dedup only).
         #[arg(long, default_value = "0.0")]
         target: String,
+    },
+    /// Auto trace JSONL → governed witness rows for modelfold/autofold training. Selects one
+    /// span kind/name, optionally reads one top-level input field, redacts text/output labels,
+    /// drops divergent repeated inputs, assigns stable class ids, and writes JSONL rows containing
+    /// `text` + `class` plus provenance.
+    Adapt {
+        /// Auto JSONL trace file, or a directory of trace files.
+        input: PathBuf,
+        /// Output JSONL file.
+        out: PathBuf,
+        /// Span kind to select, e.g. `tool_call`, `model_call`, or `branch`.
+        #[arg(long)]
+        kind: String,
+        /// Span name to select inside that kind.
+        #[arg(long)]
+        name: String,
+        /// Optional top-level input object field to use as witness text.
+        #[arg(long)]
+        input_field: Option<String>,
+        /// Coreset fraction of non-divergent rows to keep (0 = keep all).
+        #[arg(long, default_value = "0.0")]
+        target: String,
+        /// Max bytes to read per trace file (skip larger). Default 64 MiB.
+        #[arg(long, default_value_t = 64 * 1024 * 1024)]
+        max_bytes: usize,
     },
     /// Generate the AI-BOM / SBOM for the pipeline.
     Aibom {
@@ -74,113 +105,171 @@ enum Cmd {
     Pipeline { source: String, out: String },
 }
 
-/// Build the offline detection engine: regex+checksum + secrets + identity denylist; NER off.
-fn offline_engine() -> Engine {
-    let passes = PassConfig { regex: true, ner: false, identity: true };
-    Engine::new(passes, None, IdentityList::from_env())
-}
-
-/// `true` if a path looks worth scanning as text (cheap extension/size gate; binary content is
-/// caught later by the UTF-8 read failing).
-fn is_textlike(p: &std::path::Path) -> bool {
-    const SKIP: &[&str] = &[
-        "png", "jpg", "jpeg", "gif", "webp", "pdf", "zip", "gz", "tar", "xz", "zst", "bin", "exe",
-        "so", "dylib", "o", "a", "wasm", "mp4", "mov", "mp3", "parquet", "onnx", "safetensors",
-        "woff", "woff2", "ttf", "ico",
-    ];
-    match p.extension().and_then(|e| e.to_str()) {
-        Some(ext) => !SKIP.contains(&ext.to_ascii_lowercase().as_str()),
-        None => true,
-    }
-}
-
 fn run_scan(path: &std::path::Path, quiet: bool, max_bytes: usize) -> Result<bool> {
-    let engine = offline_engine();
-    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
-    let mut total = 0usize;
-    let mut files = 0usize;
-    let entries: Vec<PathBuf> = if path.is_dir() {
-        WalkDir::new(path)
-            .into_iter()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_file() && is_textlike(e.path()))
-            .map(|e| e.into_path())
-            .collect()
-    } else {
-        vec![path.to_path_buf()]
-    };
-    for f in &entries {
-        let Ok(meta) = std::fs::metadata(f) else { continue };
-        if meta.len() as usize > max_bytes {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(f) else { continue }; // non-UTF-8 ⇒ skip (binary)
-        files += 1;
-        // run only the detection (no redaction) so we can report byte offsets per finding
-        let resp = engine.redact(&text);
-        for fnd in &resp.findings {
-            total += 1;
-            *counts.entry(fnd.entity_type.clone()).or_default() += 1;
-            if !quiet {
-                println!("{}:{} {} (score {:.2})", f.display(), fnd.start, fnd.entity_type, fnd.score);
-            }
+    let report = corpusforge::scan(path, max_bytes)?;
+    if !quiet {
+        for f in &report.findings {
+            println!(
+                "{}:{} {} (score {:.2})",
+                f.file.display(),
+                f.start,
+                f.entity_type,
+                f.score
+            );
         }
     }
-    eprintln!("corpusforge scan: {files} file(s), {total} finding(s) {counts:?}");
-    Ok(total > 0)
+    eprintln!(
+        "corpusforge scan: {} file(s), {} finding(s) {:?}",
+        report.files_scanned,
+        report.findings.len(),
+        report.counts_by_type
+    );
+    Ok(report.any_found())
 }
 
 fn run_redact(input: &str, out: Option<PathBuf>) -> Result<()> {
     use std::io::{Read as _, Write as _};
     let text = if input == "-" {
         let mut s = String::new();
-        std::io::stdin().read_to_string(&mut s).context("read stdin")?;
+        std::io::stdin()
+            .read_to_string(&mut s)
+            .context("read stdin")?;
         s
     } else {
         std::fs::read_to_string(input).with_context(|| format!("read {input}"))?
     };
-    let resp = offline_engine().redact(&text);
-    let merged = merge_spans(
-        resp.findings
-            .iter()
-            .map(|f| pii_core::Span::owned(f.entity_type.clone(), f.start, f.end, f.score))
-            .collect(),
-        text.len(),
+    let result = corpusforge::redact(&text);
+    eprintln!(
+        "corpusforge redact: {} span(s) replaced",
+        result.spans_replaced
     );
-    eprintln!("corpusforge redact: {} span(s) replaced", merged.len());
     match out {
-        Some(p) => std::fs::write(&p, resp.redacted_text).with_context(|| format!("write {}", p.display()))?,
-        None => std::io::stdout().write_all(resp.redacted_text.as_bytes()).context("write stdout")?,
+        Some(p) => std::fs::write(&p, result.redacted_text)
+            .with_context(|| format!("write {}", p.display()))?,
+        None => std::io::stdout()
+            .write_all(result.redacted_text.as_bytes())
+            .context("write stdout")?,
     }
     Ok(())
 }
 
-/// Orchestrate an external tool; clear error if it isn't found.
-fn orchestrate(what: &str, program: &str, args: &[String]) -> Result<()> {
-    eprintln!("corpusforge {what}: exec {program} {}", args.join(" "));
-    let status = std::process::Command::new(program)
-        .args(args)
-        .status()
-        .with_context(|| format!("{what}: failed to run `{program}` — is it installed / on PATH?"))?;
-    if !status.success() {
-        anyhow::bail!("{what}: `{program}` exited with {status}");
+fn run_corpus(input: &str, out: &str, target: f64) -> Result<()> {
+    let text = std::fs::read_to_string(input).with_context(|| format!("read {input}"))?;
+    const CHUNK_BYTES: usize = 1000;
+    let report = corpusforge::build_corpus(&text, target, CHUNK_BYTES);
+    let mut out_text = String::new();
+    for chunk in &report.kept {
+        out_text.push_str(chunk);
+        out_text.push_str("\n---CHUNK---\n");
     }
+    std::fs::write(out, &out_text).with_context(|| format!("write {out}"))?;
+    eprintln!(
+        "corpusforge corpus: {} chunks -> {} unique (dedup) -> {} kept (coreset, target {target})",
+        report.total_chunks,
+        report.unique_chunks,
+        report.kept.len()
+    );
+    Ok(())
+}
+
+fn run_adapt(
+    input: &std::path::Path,
+    out: &std::path::Path,
+    kind: String,
+    name: String,
+    input_field: Option<String>,
+    target: f64,
+    max_bytes: usize,
+) -> Result<()> {
+    let cfg = corpusforge::TraceAdapterConfig {
+        kind,
+        name,
+        input_field,
+        coreset_target: target,
+    };
+    let report = corpusforge::adapt_auto_trace_path(input, &cfg, max_bytes)?;
+    let jsonl = corpusforge::training_rows_jsonl(&report.rows);
+    std::fs::write(out, jsonl).with_context(|| format!("write {}", out.display()))?;
+    eprintln!(
+        "corpusforge adapt: {} trace(s), {} span(s), {} selected, {} row(s), {} divergent input(s), classes {:?}",
+        report.traces_seen,
+        report.spans_seen,
+        report.selected_spans,
+        report.rows.len(),
+        report.divergent_inputs,
+        report.class_labels
+    );
+    if report.skipped_errors > 0
+        || report.skipped_missing_input > 0
+        || report.skipped_missing_output > 0
+    {
+        eprintln!(
+            "corpusforge adapt: skipped {} errored, {} missing input, {} missing output",
+            report.skipped_errors, report.skipped_missing_input, report.skipped_missing_output
+        );
+    }
+    Ok(())
+}
+
+fn pipeline_sidecar(out: &str, suffix: &str) -> String {
+    format!("{out}.{suffix}")
+}
+
+fn run_pipeline(source: &str, out: &str) -> Result<()> {
+    let extracted = pipeline_sidecar(out, "extracted.txt");
+    let redacted = pipeline_sidecar(out, "redacted.txt");
+    let aibom = pipeline_sidecar(out, "aibom.json");
+
+    corpusforge::extract(&[source.to_string(), extracted.clone()])?;
+    let found = run_scan(std::path::Path::new(&extracted), true, 8 * 1024 * 1024)?;
+    run_redact(&extracted, Some(PathBuf::from(&redacted)))?;
+    run_corpus(&redacted, out, 0.0)?;
+    orchestrate(
+        "aibom",
+        "python3",
+        &["generate_bom.py".into(), "--out".into(), aibom.clone()],
+    )?;
+
+    eprintln!(
+        "corpusforge pipeline: extracted {extracted}, redacted {redacted}, corpus {out}, aibom {aibom}{}",
+        if found { " (sensitive spans were redacted)" } else { "" }
+    );
     Ok(())
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let res: Result<bool> = (|| match cli.cmd {
-        Cmd::Scan { path, quiet, max_bytes } => run_scan(&path, quiet, max_bytes),
+        Cmd::Scan {
+            path,
+            quiet,
+            max_bytes,
+        } => run_scan(&path, quiet, max_bytes),
         Cmd::Redact { input, out } => run_redact(&input, out).map(|()| false),
-        Cmd::Extract { args } => orchestrate("extract", "extract4llm", &args).map(|()| false),
-        Cmd::Ontology { args } => orchestrate("ontology", "ontology-runtime", &args).map(|()| false),
-        Cmd::Corpus { input, out, target } => orchestrate(
-            "corpus",
-            "python3",
-            &["normalize_selfdata.py".into(), "--in".into(), input, "--out".into(), out, "--target".into(), target],
-        )
-        .map(|()| false),
+        Cmd::Extract { args } => corpusforge::extract(&args).map(|()| false),
+        Cmd::Ontology { args } => {
+            orchestrate("ontology", "ontology-runtime", &args).map(|()| false)
+        }
+        Cmd::Corpus { input, out, target } => {
+            let target: f64 = target
+                .parse()
+                .with_context(|| format!("--target {target} is not a number"))?;
+            run_corpus(&input, &out, target).map(|()| false)
+        }
+        Cmd::Adapt {
+            input,
+            out,
+            kind,
+            name,
+            input_field,
+            target,
+            max_bytes,
+        } => {
+            let target: f64 = target
+                .parse()
+                .with_context(|| format!("--target {target} is not a number"))?;
+            run_adapt(&input, &out, kind, name, input_field, target, max_bytes).map(|()| false)
+        }
         Cmd::Aibom { out } => {
             let mut a = vec!["generate_bom.py".to_string()];
             if let Some(p) = out {
@@ -189,14 +278,7 @@ fn main() -> ExitCode {
             }
             orchestrate("aibom", "python3", &a).map(|()| false)
         }
-        Cmd::Pipeline { source, out } => {
-            orchestrate("extract", "extract4llm", &[source.clone(), out.clone()])?;
-            let found = run_scan(std::path::Path::new(&out), true, 8 * 1024 * 1024)?;
-            if found {
-                eprintln!("corpusforge pipeline: secrets/PII found in extracted text — redact before corpus build");
-            }
-            Ok(found)
-        }
+        Cmd::Pipeline { source, out } => run_pipeline(&source, &out).map(|()| false),
     })();
     match res {
         Ok(found_secrets) => {
@@ -207,7 +289,7 @@ fn main() -> ExitCode {
             }
         }
         Err(e) => {
-            eprintln!("error: {e:#}");
+            eprintln!("error: {e}");
             ExitCode::FAILURE
         }
     }
