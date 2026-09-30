@@ -1,0 +1,30 @@
+# urls.example.txt — synthetic URLs for the corpusforge darkweb.sh pipeline.
+#
+# Per webfold-bench peer-lanes/CTI-LANE.md §1 hard-boundary rules:
+#   1. No live dark-web collection in the harness. Synthetic / public-domain
+#      / verified-domain fixtures only.
+#   2. No credential material, leaked data or victim data. Secret-detection
+#      fixtures use generated fake tokens, invalid by construction.
+#   3. A claim is not a fact. Posts that capture the structure of a
+#      ransomware claim use invented names under example.* domains.
+#   4. CTI-6 redaction gate is mandatory.
+#
+# The pipeline driver should treat the lines below as the run's URL list;
+# in production this file is replaced by the operator's seed list or
+# fleet-daemon's seed-list probe results.
+
+# Synthetic post with crypto wallet IOCs (corpusforge pipeline will run
+# corpusforge scan → sangsec-scan → corpusforge redact → corpusforge aibom).
+file://./pipelines/fixtures/darkweb/md/post-with-wallet.md
+
+# Synthetic post with email + credential hint IOCs.
+file://./pipelines/fixtures/darkweb/md/post-with-credentials.md
+
+# Synthetic ransomware victim claim (Sigma rule darkweb-ransomware-claim).
+file://./pipelines/fixtures/darkweb/md/ransomware-claim.md
+
+# Synthetic onion-target listing (extracts onion-v3 addresses from prose).
+file://./pipelines/fixtures/darkweb/md/onion-listing.md
+
+# Synthetic tar-pit / adversarial surface page (rule pack tarpit-anti-crawl).
+file://./pipelines/fixtures/darkweb/md/tarpit-page.html
