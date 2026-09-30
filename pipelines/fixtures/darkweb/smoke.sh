@@ -29,7 +29,16 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FIXTURES_DIR="$SCRIPT_DIR"
-RULES_DIR="$(cd "$SCRIPT_DIR/../../.." && pwd)/sangsec/rules/darkweb"
+
+# Resolve the sangsec rules dir. Three modes:
+#   1. WF_DARKWEB_RULES env var wins (matches darkweb.sh's contract).
+#   2. Default to the local Ptyktos dev layout (corpusforge and sangsec as
+#      sibling checkouts under the same parent — true on this dev host).
+#   3. From a checkout of sangsec at $SCRIPT_DIR/../../../sangsec, the path
+#      is $SCRIPT_DIR/../../../sangsec/rules/darkweb. From a cargo-installed
+#      sangsec, the path is downstream of $CARGO_HOME.
+RULES_DIR="${WF_DARKWEB_RULES:-$(cd "$SCRIPT_DIR/../../../../sangsec" 2>/dev/null && pwd)/rules/darkweb}"
+RULES_DIR="${RULES_DIR:-$SCRIPT_DIR/../../../../sangsec/rules/darkweb}"
 
 # ── soft-skip if tooling is missing ────────────────────────────────────────
 skip=0
