@@ -77,7 +77,30 @@ else
     log "no WF_DARKWEB_URLS — assuming $WF_DARKWEB_RUN/md is pre-populated"
 fi
 
-# ── 2. corpusforge scan (gate) ─────────────────────────────────────────────
+# ── 2. corpusforge extract (binary ingest) ─────────────────────────────
+# Walk any PDF / Office files that landed in the md/ dir, convert to
+# markdown via corpusforge extract (which routes through the
+# superdocuments substrate — PDF via lopdf, DOCX/XLSX/PPTX via quick-xml
+# + zip, RTF / EPUB / ODT / ODS via superdocuments's own readers,
+# OCR fallback to Tesseract + Poppler for scanned PDFs). The output
+# replaces the original file in place. Markdown files are skipped
+# (they're already in the right shape).
+log "extract: PDF / Office ingest via superdocuments"
+shopt -s nullglob
+for binary in "$WF_DARKWEB_RUN"/md/*.{pdf,docx,docm,pptx,xlsx,xlsb,xls,odt,ods,odp,epub,rtf,csv,html}; do
+    [[ -f "$binary" ]] || continue
+    name="$(basename "$binary")"
+    base="${name%.*}"
+    out_md="$WF_DARKWEB_RUN/md/$base.md"
+    if corpusforge extract "$binary" "$out_md" >/dev/null 2>"$WF_DARKWEB_RUN/raw/$name.extract.stderr"; then
+        log "  $name → $(basename "$out_md")"
+    else
+        log "  $name → extract failed (stashed in raw/; see stderr)"
+    fi
+done
+shopt -u nullglob
+
+# ── 3. corpusforge scan (gate) ─────────────────────────────────────────────
 log "scan: PII/secret gate"
 PII_IDENTITY_FILE="$WF_DARKWEB_IDENTITY" \
     corpusforge scan "$WF_DARKWEB_RUN/md" --quiet \
