@@ -229,23 +229,44 @@ pub fn extract_pdf(bytes: &[u8]) -> Result<String> {
         .with_context(|| format!("superdocuments pdf convert ({} bytes)", bytes.len()))
 }
 
-/// Extract → text: native for PDF, still shells out to `extract4llm` for anything else (web/HF/
-/// AU-open-data extraction — a real, honestly-named gap, not hidden behind this refactor). CLI-
-/// shaped (reads `args[0]`/writes `args[1]`) — library callers with bytes already in hand should
-/// use [`extract_pdf`] directly instead.
+/// Generic document → markdown via the Ptyktos superdocuments substrate. `extension` is
+/// the file extension without the leading dot (`pdf`, `docx`, `xlsx`, `xlsb`, `pptx`, `odt`,
+/// `ods`, `odp`, `epub`, `rtf`, `csv`, `html`). Empty pages + malformed formats fall back to
+/// Poppler + Tesseract OCR (`extract_file_with_ocr`) inside `convert_bytes` when the
+/// in-process parser returns empty.
+pub fn extract_bytes(extension: &str, bytes: &[u8]) -> Result<String> {
+    webfold::document::convert_bytes(extension, bytes)
+        .with_context(|| format!("superdocuments convert ({extension}, {} bytes)", bytes.len()))
+}
+
+/// Extract → text: native for PDF / Office / HTML via [`webfold::document::convert_bytes`]
+/// (which delegates to `superdocuments::pdf`, `super.docx`, `super.xlsx`, etc.). Shells out
+/// to `extract4llm` only as a fallback for formats not in the superdocuments registry
+/// (HF datasets, AU-open-data, etc.) — a real, honestly-named gap, not hidden behind this
+/// refactor. CLI-shaped (reads `args[0]` / writes `args[1]`) — library callers with bytes in
+/// hand should use [`extract_bytes`] directly.
 pub fn extract(args: &[String]) -> Result<()> {
     let source = args.first().context("extract needs a source path/URL")?;
     let out = args.get(1);
-    if source.to_ascii_lowercase().ends_with(".pdf") {
+    let path = std::path::Path::new(source);
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
+    if matches!(
+        extension.to_ascii_lowercase().as_str(),
+        "pdf" | "docx" | "docm" | "pptx" | "xlsx" | "xlsb" | "xls" | "odt" | "ods" | "odp" | "epub" | "rtf" | "csv" | "html"
+    ) {
         let bytes = std::fs::read(source).with_context(|| format!("read {source}"))?;
-        let md = extract_pdf(&bytes).with_context(|| source.clone())?;
+        let md = extract_bytes(extension, &bytes).with_context(|| source.clone())?;
         match out {
             Some(p) => std::fs::write(p, &md).with_context(|| format!("write {p}"))?,
             None => print!("{md}"),
         }
         eprintln!(
-            "corpusforge extract: {source} -> {} bytes markdown (native, superdocuments/pdf via webfold)",
-            md.len()
+            "corpusforge extract: {source} -> {} bytes markdown (native, superdocuments/{} via webfold)",
+            md.len(),
+            extension,
         );
         Ok(())
     } else {
