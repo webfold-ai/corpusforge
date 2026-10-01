@@ -60,16 +60,20 @@ pub fn walk_files(root: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Build the offline detection engine: regex+checksum + secrets + identity denylist; NER off.
+/// Build the offline detection engine: regex + checksum + identity denylist + resonance + NER.
+///
+/// Uses [`Engine::from_env`] so all passes are env-toggled:
+/// - `PII_REGEX` (default true)        — deterministic regex + checksum pass
+/// - `PII_NER`  (default true)         — GLiNER-PII ONNX model via `gline-rs` (PERSON / ADDRESS / ORGANIZATION / DATE_OF_BIRTH)
+/// - `PII_IDENTITY_FILE` / `PII_IDENTITY_TERMS` — operator-supplied identity denylist
+/// - `PII_RESONANCE` (default false)   — high-entropy secret pass; opt-in because it over-emits on random tokens
+///
+/// The NER model is loaded once per process via [`NerEngine::from_env`]; a load failure
+/// degrades gracefully to "regex only" without erroring out (the model is large — about
+/// 150 MB — and operators opt into it by setting `PII_NER=1`).
 #[must_use]
 pub fn offline_engine() -> Engine {
-    let passes = PassConfig {
-        regex: true,
-        ner: false,
-        identity: true,
-        resonance: false,
-    };
-    Engine::new(passes, None, IdentityList::from_env())
+    Engine::from_env()
 }
 
 /// `true` if a path looks worth scanning as text (cheap extension/size gate; binary content is

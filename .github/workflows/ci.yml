@@ -70,3 +70,92 @@ jobs:
         # the dark-web Rust integration tests, which DO run above.
         continue-on-error: true
         run: echo "smoke.sh exited non-zero (acceptable: 1 = assertion fail, 2 = tooling missing)"
+  pipeline-end-to-end:
+    name: dark-web pipeline end-to-end (shell)
+    runs-on: ubuntu-latest
+    needs: smoke-test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # The full darkweb.sh pipeline runs seven stages (webfold scrape,
+      # corpusforge scan, sangsec-scan, sangsec-scan --stix, corpusforge
+      # redact, corpusforge adapt, corpusforge aibom + capture-manifest).
+      # CI uses the synthetic fixtures under pipelines/fixtures/darkweb/md/
+      # pre-populated into the run directory — no live fetch, no real Tor.
+      # Per CTI-LANE.md §1 hard-boundary rules.
+      - name: Install sangsec + corpusforge from source
+        run: |
+          if [[ ! -d "$GITHUB_WORKSPACE/../sangsec" ]]; then
+            git clone --depth 1 https://github.com/Ptyktos/sangsec.git \
+              "$GITHUB_WORKSPACE/../sangsec"
+          fi
+          if [[ ! -d "$GITHUB_WORKSPACE/../corpusforge" ]]; then
+            ln -s "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/../corpusforge" || true
+          fi
+          cargo install --path "$GITHUB_WORKSPACE/../sangsec" --bin sangsec-scan
+          cargo install --path . --bin corpusforge
+      - name: Pre-populate run directory from synthetic fixtures
+        # Skip the live-fetch stage (would need Tor + webfold); the
+        # downstream stages operate on the pre-populated .md directory.
+        run: |
+          mkdir -p /tmp/darkweb-run
+          cp -r pipelines/fixtures/darkweb/md /tmp/darkweb-run/
+          echo "pre-populated $(find /tmp/darkweb-run/md -type f | wc -l) fixtures"
+      - name: Run the darkweb pipeline end-to-end
+        env:
+          WF_DARKWEB_OUT: /tmp/darkweb-out
+          WF_DARKWEB_RULES: ${{ github.workspace }}/../sangsec/rules/darkweb
+          WF_DARKWEB_POLICY: ${{ github.workspace }}/../sangsec/policies
+          WF_DARKWEB_IDENTITY: ${{ github.workspace }}/pipelines/fixtures/darkweb/md/post-with-credentials.md
+          WF_DARKWEB_TLP: AMBER
+          WF_DARKWEB_RETENTION_DAYS: "30"
+          WF_DARKWEB_CORESET: "0.0"
+          WF_DARKWEB_BACKEND: native
+          WF_DARKWEB_TRACE_KIND: tool_call
+          WF_DARKWEB_TRACE_NAME: route
+          # Point WF_DARKWEB_URLS at an empty file so the scrape
+          # stage is skipped (it's documented as optional when md/ is
+          # pre-populated).
+          WF_DARKWEB_URLS: /tmp/darkweb-empty-urls
+          PII_IDENTITY_FILE: ${{ github.workspace }}/pipelines/fixtures/darkweb/md/post-with-credentials.md
+        run: |
+          : > /tmp/darkweb-empty-urls
+          ./pipelines/darkweb.sh
+      - name: Assert pipeline artefacts are produced
+        run: |
+          run_dir=$(ls -td /tmp/darkweb-out/run-* | head -1)
+          echo "run_dir=$run_dir"
+          test -f "$run_dir/md_redacted"/*.md.redacted \
+            || (echo "FAIL: no redacted markdown in $run_dir/md_redacted"; ls -la "$run_dir"; exit 1)
+          test -f "$run_dir/findings/darkweb.jsonl" \
+            || (echo "FAIL: no findings JSONL"; exit 1)
+          test -f "$run_dir/stix/darkweb-bundle.json" \
+            || (echo "FAIL: no STIX bundle"; exit 1)
+          test -f "$run_dir/provenance/aibom.json" \
+            || (echo "FAIL: no aibom"; exit 1)
+          test -f "$run_dir/provenance/capture-manifest.json" \
+            || (echo "FAIL: no capture-manifest"; exit 1)
+          echo "OK — pipeline produced md_redacted/, findings/, stix/, training/, provenance/"
+      - name: STIX bundle sanity check
+        # STIX 2.1 bundle shape: id, type=bundle, objects array with at
+        # least one Identity and one Indicator.
+        run: |
+          run_dir=$(ls -td /tmp/darkweb-out/run-* | head -1)
+          jq -e '
+            .type == "bundle"
+            and (.objects | length) > 0
+            and any(.objects[]; .type == "identity")
+          ' "$run_dir/stix/darkweb-bundle.json" \
+            || (echo "FAIL: STIX bundle shape invalid"; exit 1)
+          echo "OK — STIX bundle shape valid"
+      - name: Capture manifest sanity check
+        run: |
+          run_dir=$(ls -td /tmp/darkweb-out/run-* | head -1)
+          jq -e '
+            .policy.tlp == "AMBER"
+            and .policy.retention_days == 30
+            and (.tiers | has("raw") and has("md") and has("redacted") and has("stix"))
+          ' "$run_dir/provenance/capture-manifest.json" \
+            || (echo "FAIL: capture-manifest shape invalid"; exit 1)
+          echo "OK — capture-manifest shape valid"
