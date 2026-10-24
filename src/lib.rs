@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use pii_core::{merge_spans, Engine, IdentityList, PassConfig};
 
 pub mod shard;
+pub mod minhash;
 
 /// A plain `String` error — no `anyhow`. See `feedback_no_generic_rust_deps` in the assistant's
 /// own memory: hashtrinity/hand-rolling covers this class of dependency, so this crate doesn't

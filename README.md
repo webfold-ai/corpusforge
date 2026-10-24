@@ -62,5 +62,13 @@ tasks' output is exactly what a single run keeps, in input order within each tas
 holds hashes in a hashtrinity `Table<u128, bool>`, not the chunk text, and is exact up to a 128-bit SHA-256 prefix collision.
 
 Still not scalable: the coreset (`--target`) is farthest-point selection over all of a task's sketches and is quadratic in the
-number kept; it runs per task on that task's unique chunks. Near-duplicate (MinHash) dedup, quality filters and tokenized shard
+number kept; it runs per task on that task's unique chunks. Quality filters and tokenized shard
 output are not here yet.
+
+### Near-duplicate detection (`src/minhash.rs`, not yet in the CLI)
+
+`minhash.rs` is datatrove-style MinHash dedup for text chunks: word n-gram shingles (default 5), a fixed-seed 64-bit hash family,
+14 bands x 8 rows, and banded union-find clustering through a hashtrinity `Table`. `signature`, `band_keys` and `cluster` expose each
+step, and `cluster` returns each chunk's representative (the lowest index in its cluster). `dedup_near` keeps those representatives
+in input order. Chunks shorter than the shingle size are one shingle. It is library code only: `corpus` does not call it yet, so the
+CLI's output is unchanged.
