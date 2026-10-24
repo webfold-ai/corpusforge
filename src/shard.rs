@@ -2,8 +2,10 @@
 //!
 //! Replaces `Vec::contains` over the full text of every unique chunk (quadratic, and memory proportional to the
 //! corpus). Here a chunk is identified by the first 128 bits of its SHA-256, held in a hashtrinity `Table<u128, bool>`
-//! (the set face, exact keys, no std collections). Two different chunks sharing a key would need a 128-bit SHA-256
-//! prefix collision, so this is exact dedup up to that bound rather than exact by construction.
+//! (the set face, no std collections). hashtrinity's plain read and insert identify a key by its 64-bit coordinate, so two
+//! different chunks are confused only if their 128-bit keys also share that 64-bit coordinate: probability about n^2 / 2^65 over n
+//! unique chunks (about 3e-4 at 1e8, 3e-2 at 1e9), and the effect is that one unique chunk is dropped. Dedup is therefore
+//! exact up to that bound, not exact by construction.
 //!
 //! Sharding follows datatrove's task model (a task is `rank` of `world_size`, a finished task leaves a marker so a
 //! rerun skips it) with one difference: a rank owns the chunks whose *content key* falls in its partition, not a slice of
@@ -33,14 +35,19 @@ pub struct ShardPlan {
 }
 
 impl ShardPlan {
-    pub const SINGLE: ShardPlan = ShardPlan { rank: 0, world_size: 1 };
+    pub const SINGLE: ShardPlan = ShardPlan {
+        rank: 0,
+        world_size: 1,
+    };
 
     pub fn new(rank: usize, world_size: usize) -> Result<Self, String> {
         if world_size == 0 {
             return Err("--world-size must be at least 1".into());
         }
         if rank >= world_size {
-            return Err(format!("--rank {rank} must be below --world-size {world_size}"));
+            return Err(format!(
+                "--rank {rank} must be below --world-size {world_size}"
+            ));
         }
         Ok(ShardPlan { rank, world_size })
     }
@@ -97,7 +104,10 @@ pub struct DedupStats {
 }
 
 /// Trim, drop empties, keep the first occurrence of each text among the chunks this rank owns, in input order.
-pub fn dedup_chunks<'a>(chunks: impl IntoIterator<Item = &'a str>, plan: ShardPlan) -> (Vec<String>, DedupStats) {
+pub fn dedup_chunks<'a>(
+    chunks: impl IntoIterator<Item = &'a str>,
+    plan: ShardPlan,
+) -> (Vec<String>, DedupStats) {
     let mut seen = Seen::new();
     let mut kept = Vec::new();
     let mut st = DedupStats::default();
@@ -154,7 +164,10 @@ pub fn write_shard(shard: &Path, body: &str, stats: DedupStats) -> std::io::Resu
     std::fs::rename(&tmp, shard)?;
     std::fs::write(
         done_marker(shard),
-        format!("{{\"offered\":{},\"owned\":{},\"unique\":{}}}\n", stats.offered, stats.owned, stats.unique),
+        format!(
+            "{{\"offered\":{},\"owned\":{},\"unique\":{}}}\n",
+            stats.offered, stats.owned, stats.unique
+        ),
     )
 }
 
@@ -163,7 +176,18 @@ mod tests {
     use super::*;
 
     fn corpus(n: usize, dup_every: usize) -> Vec<String> {
-        (0..n).map(|i| format!("chunk body number {}", if dup_every > 0 && i % dup_every == 0 { 0 } else { i })).collect()
+        (0..n)
+            .map(|i| {
+                format!(
+                    "chunk body number {}",
+                    if dup_every > 0 && i % dup_every == 0 {
+                        0
+                    } else {
+                        i
+                    }
+                )
+            })
+            .collect()
     }
 
     #[test]
@@ -171,7 +195,14 @@ mod tests {
         let v = ["  a ", "b", "", "a", "c", "b"];
         let (kept, st) = dedup_chunks(v, ShardPlan::SINGLE);
         assert_eq!(kept, ["a", "b", "c"]);
-        assert_eq!(st, DedupStats { offered: 5, owned: 5, unique: 3 });
+        assert_eq!(
+            st,
+            DedupStats {
+                offered: 5,
+                owned: 5,
+                unique: 3
+            }
+        );
     }
 
     #[test]
@@ -194,7 +225,11 @@ mod tests {
             b.sort();
             assert_eq!(a, b, "world {world}: same set as one rank");
             a.dedup();
-            assert_eq!(a.len(), union.len(), "world {world}: a chunk was kept by two ranks");
+            assert_eq!(
+                a.len(),
+                union.len(),
+                "world {world}: a chunk was kept by two ranks"
+            );
         }
     }
 
@@ -209,7 +244,10 @@ mod tests {
     fn shard_paths_and_markers() {
         let out = Path::new("/x/out.txt");
         assert_eq!(shard_path(out, ShardPlan::SINGLE), out);
-        assert_eq!(shard_path(out, ShardPlan::new(3, 16).unwrap()), Path::new("/x/out.txt.00003-of-00016"));
+        assert_eq!(
+            shard_path(out, ShardPlan::new(3, 16).unwrap()),
+            Path::new("/x/out.txt.00003-of-00016")
+        );
         assert_eq!(done_marker(Path::new("/x/o.0")), Path::new("/x/o.0.done"));
     }
 
@@ -219,10 +257,21 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let shard = shard_path(&dir.join("o.txt"), ShardPlan::new(1, 2).unwrap());
         assert!(!is_done(&shard));
-        write_shard(&shard, "a\n", DedupStats { offered: 2, owned: 1, unique: 1 }).unwrap();
+        write_shard(
+            &shard,
+            "a\n",
+            DedupStats {
+                offered: 2,
+                owned: 1,
+                unique: 1,
+            },
+        )
+        .unwrap();
         assert!(is_done(&shard));
         assert_eq!(std::fs::read_to_string(&shard).unwrap(), "a\n");
-        assert!(std::fs::read_to_string(done_marker(&shard)).unwrap().contains("\"unique\":1"));
+        assert!(std::fs::read_to_string(done_marker(&shard))
+            .unwrap()
+            .contains("\"unique\":1"));
         std::fs::remove_dir_all(&dir).ok();
     }
 

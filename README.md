@@ -59,7 +59,7 @@ PII_IDENTITY_FILE=identity.tsv ./target/release/corpusforge scan ./some/dir
 content hash (first 128 bits of SHA-256) falls in its partition, so every copy of a chunk meets on one task and the union of all
 tasks' output is exactly what a single run keeps, in input order within each task. Output goes to `OUT.RRRRR-of-WWWWW` and a
 `.done` marker holding the counts is written only after the file is in place; a task with a marker is skipped on rerun. Dedup
-holds hashes in a hashtrinity `Table<u128, bool>`, not the chunk text, and is exact up to a 128-bit SHA-256 prefix collision.
+holds hashes in a hashtrinity `Table<u128, bool>`, not the chunk text, and is exact up to a 64-bit coordinate collision in the table (about n^2 / 2^65 over n unique chunks, so about 3e-4 at 1e8 chunks and 3e-2 at 1e9), whose only effect is dropping one unique chunk.
 
 Still not scalable: the coreset (`--target`) is farthest-point selection over all of a task's sketches and is quadratic in the
 number kept; it runs per task on that task's unique chunks. Quality filters and tokenized shard

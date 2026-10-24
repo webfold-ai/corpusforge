@@ -34,7 +34,11 @@ pub struct MinHashParams {
 
 impl Default for MinHashParams {
     fn default() -> Self {
-        Self { shingle: 5, bands: 14, rows: 8 }
+        Self {
+            shingle: 5,
+            bands: 14,
+            rows: 8,
+        }
     }
 }
 
@@ -64,7 +68,9 @@ fn word_hash(word: &str) -> u64 {
 /// Hash of one shingle (order-sensitive fold over its word hashes).
 #[inline]
 fn shingle_hash(words: &[u64]) -> u64 {
-    words.iter().fold(SHINGLE_SEED, |h, &w| mix(h.wrapping_add(w)))
+    words
+        .iter()
+        .fold(SHINGLE_SEED, |h, &w| mix(h.wrapping_add(w)))
 }
 
 /// Word hashes of the chunk, in order.
@@ -95,7 +101,9 @@ fn norm(p: &MinHashParams) -> (usize, usize, usize) {
 pub fn signature(text: &str, p: &MinHashParams) -> Vec<u64> {
     let (n, bands, rows) = norm(p);
     let k = bands * rows;
-    let seeds: Vec<u64> = (0..k).map(|i| mix(GOLDEN.wrapping_mul(i as u64 + 1))).collect();
+    let seeds: Vec<u64> = (0..k)
+        .map(|i| mix(GOLDEN.wrapping_mul(i as u64 + 1)))
+        .collect();
     let mut sig = vec![u64::MAX; k];
     for s in shingles_of(text, n) {
         for (slot, &seed) in sig.iter_mut().zip(seeds.iter()) {
@@ -115,7 +123,11 @@ pub fn signature(text: &str, p: &MinHashParams) -> Vec<u64> {
 #[must_use]
 pub fn band_keys(sig: &[u64], p: &MinHashParams) -> Vec<u64> {
     let (_, bands, rows) = norm(p);
-    assert_eq!(sig.len(), bands * rows, "signature length must be bands * rows");
+    assert_eq!(
+        sig.len(),
+        bands * rows,
+        "signature length must be bands * rows"
+    );
     (0..bands)
         .map(|b| {
             sig[b * rows..(b + 1) * rows]
@@ -182,7 +194,9 @@ mod tests {
         let mut s = seed.wrapping_mul(0x2545_f491_4f6c_dd1d).wrapping_add(1);
         (0..n)
             .map(|_| {
-                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                s = s
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
                 format!("w{:x}", s >> 40)
             })
             .collect()
@@ -264,7 +278,9 @@ mod tests {
 
     #[test]
     fn clustering_20k_chunks_is_fast() {
-        let docs: Vec<String> = (0..20_000u64).map(|i| text_of(&lcg_words(1000 + i, 12))).collect();
+        let docs: Vec<String> = (0..20_000u64)
+            .map(|i| text_of(&lcg_words(1000 + i, 12)))
+            .collect();
         let chunks: Vec<&str> = docs.iter().map(String::as_str).collect();
         let p = MinHashParams::default();
         let start = std::time::Instant::now();

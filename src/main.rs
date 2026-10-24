@@ -161,7 +161,12 @@ fn run_redact(input: &str, out: Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-fn run_corpus(input: &str, out: &str, target: f64, plan: corpusforge::shard::ShardPlan) -> Result<()> {
+fn run_corpus(
+    input: &str,
+    out: &str,
+    target: f64,
+    plan: corpusforge::shard::ShardPlan,
+) -> Result<()> {
     use corpusforge::shard;
     let shard_out = shard::shard_path(std::path::Path::new(out), plan);
     if shard::is_done(&shard_out) {
@@ -270,7 +275,13 @@ fn main() -> ExitCode {
         Cmd::Ontology { args } => {
             orchestrate("ontology", "ontology-runtime", &args).map(|()| false)
         }
-        Cmd::Corpus { input, out, target, rank, world_size } => {
+        Cmd::Corpus {
+            input,
+            out,
+            target,
+            rank,
+            world_size,
+        } => {
             let target: f64 = target
                 .parse()
                 .with_context(|| format!("--target {target} is not a number"))?;

@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 
 use pii_core::{merge_spans, Engine, IdentityList, PassConfig};
 
-pub mod shard;
 pub mod minhash;
+pub mod shard;
 
 /// A plain `String` error — no `anyhow`. See `feedback_no_generic_rust_deps` in the assistant's
 /// own memory: hashtrinity/hand-rolling covers this class of dependency, so this crate doesn't
@@ -263,8 +263,10 @@ pub fn coreset_select(chunks: &[String], keep: usize) -> Vec<usize> {
     if chunks.len() <= keep || keep == 0 {
         return (0..chunks.len()).collect();
     }
-    let sketches: Vec<guardfold::guard::Sketch> =
-        chunks.iter().map(|c| guardfold::guard::Sketch::of(c)).collect();
+    let sketches: Vec<guardfold::guard::Sketch> = chunks
+        .iter()
+        .map(|c| guardfold::guard::Sketch::of(c))
+        .collect();
     let mut selected = vec![0usize];
     let mut in_selected = vec![false; chunks.len()];
     in_selected[0] = true;
