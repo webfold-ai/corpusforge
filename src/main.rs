@@ -70,6 +70,14 @@ enum Cmd {
         /// Coreset fraction of unique chunks to keep (0 = dedup only).
         #[arg(long, default_value = "0.0")]
         target: String,
+        /// This task's rank (0-based). With --world-size, the task keeps only the chunks whose content hash falls in
+        /// its partition, so duplicates meet on one task and the union of all ranks equals a single run.
+        #[arg(long, default_value_t = 0)]
+        rank: usize,
+        /// Number of tasks. Output goes to OUT.NNNNN-of-NNNNN with an OUT.NNNNN-of-NNNNN.done marker; a finished
+        /// task is skipped on rerun.
+        #[arg(long, default_value_t = 1)]
+        world_size: usize,
     },
     /// Auto trace JSONL → governed witness rows for modelfold/autofold training. Selects one
     /// span kind/name, optionally reads one top-level input field, redacts text/output labels,
@@ -153,16 +161,28 @@ fn run_redact(input: &str, out: Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-fn run_corpus(input: &str, out: &str, target: f64) -> Result<()> {
+fn run_corpus(input: &str, out: &str, target: f64, plan: corpusforge::shard::ShardPlan) -> Result<()> {
+    use corpusforge::shard;
+    let shard_out = shard::shard_path(std::path::Path::new(out), plan);
+    if shard::is_done(&shard_out) {
+        eprintln!(
+            "corpusforge corpus: rank {} of {} already done ({}), skipping",
+            plan.rank,
+            plan.world_size,
+            shard_out.display()
+        );
+        return Ok(());
+    }
     let text = std::fs::read_to_string(input).with_context(|| format!("read {input}"))?;
     const CHUNK_BYTES: usize = 1000;
-    let report = corpusforge::build_corpus(&text, target, CHUNK_BYTES);
+    let report = corpusforge::build_corpus_sharded(&text, target, CHUNK_BYTES, plan);
     let mut out_text = String::new();
     for chunk in &report.kept {
         out_text.push_str(chunk);
         out_text.push_str("\n---CHUNK---\n");
     }
-    std::fs::write(out, &out_text).with_context(|| format!("write {out}"))?;
+    shard::write_shard(&shard_out, &out_text, report.stats)
+        .with_context(|| format!("write {}", shard_out.display()))?;
     eprintln!(
         "corpusforge corpus: {} chunks -> {} unique (dedup) -> {} kept (coreset, target {target})",
         report.total_chunks,
@@ -223,7 +243,7 @@ fn run_pipeline(source: &str, out: &str) -> Result<()> {
     corpusforge::extract(&[source.to_string(), extracted.clone()])?;
     let found = run_scan(std::path::Path::new(&extracted), true, 8 * 1024 * 1024)?;
     run_redact(&extracted, Some(PathBuf::from(&redacted)))?;
-    run_corpus(&redacted, out, 0.0)?;
+    run_corpus(&redacted, out, 0.0, corpusforge::shard::ShardPlan::SINGLE)?;
     orchestrate(
         "aibom",
         "python3",
@@ -250,11 +270,12 @@ fn main() -> ExitCode {
         Cmd::Ontology { args } => {
             orchestrate("ontology", "ontology-runtime", &args).map(|()| false)
         }
-        Cmd::Corpus { input, out, target } => {
+        Cmd::Corpus { input, out, target, rank, world_size } => {
             let target: f64 = target
                 .parse()
                 .with_context(|| format!("--target {target} is not a number"))?;
-            run_corpus(&input, &out, target).map(|()| false)
+            let plan = corpusforge::shard::ShardPlan::new(rank, world_size)?;
+            run_corpus(&input, &out, target, plan).map(|()| false)
         }
         Cmd::Adapt {
             input,

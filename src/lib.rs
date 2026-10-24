@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 use pii_core::{merge_spans, Engine, IdentityList, PassConfig};
 
+pub mod shard;
+
 /// A plain `String` error — no `anyhow`. See `feedback_no_generic_rust_deps` in the assistant's
 /// own memory: hashtrinity/hand-rolling covers this class of dependency, so this crate doesn't
 /// pull it in. A ~15-line hand-rolled `Result` + a one-method `Context` trait (mirroring anyhow's
@@ -294,32 +296,40 @@ pub struct CorpusReport {
     pub total_chunks: usize,
     pub unique_chunks: usize,
     pub kept: Vec<String>,
+    /// What this task saw: chunks offered, owned by its partition, and first occurrences.
+    pub stats: shard::DedupStats,
 }
 
-/// Chunk (via `webfold::chunk_markdown` — the canonical Ptyktos chunking primitive, the same
-/// boundary-respecting reader that backs webfold's own RAG ingestion) → exact-hash dedup →
-/// farthest-point coreset (via `guardfold`'s Jaccard sketch). Pure: takes text, returns the
-/// chunk list, no file I/O. `target` is the fraction of UNIQUE chunks to keep after dedup
-/// (`0.0` or `>=1.0` = dedup only).
+/// [`build_corpus_sharded`] for a single task (the whole corpus).
 #[must_use]
 pub fn build_corpus(text: &str, target: f64, chunk_bytes: usize) -> CorpusReport {
+    build_corpus_sharded(text, target, chunk_bytes, shard::ShardPlan::SINGLE)
+}
+
+/// Chunk (via `webfold::chunk_markdown`) → hash-set dedup ([`shard`]) → farthest-point coreset (via `guardfold`'s
+/// Jaccard sketch). `plan` selects the chunks this task owns by content key, so duplicates always land on the same
+/// task and per-task dedup is globally exact; `ShardPlan::SINGLE` keeps everything. Pure: takes text, returns the
+/// chunk list, no file I/O. `target` is the fraction of this task's UNIQUE chunks to keep after dedup (`0.0` or
+/// `>=1.0` = dedup only). `total_chunks` counts every chunk the chunker produced, owned or not.
+#[must_use]
+pub fn build_corpus_sharded(
+    text: &str,
+    target: f64,
+    chunk_bytes: usize,
+    plan: shard::ShardPlan,
+) -> CorpusReport {
     let seed = webfold::chunk_markdown(text, chunk_bytes);
 
-    let mut unique: Vec<String> = Vec::new();
+    let mut pieces: Vec<String> = Vec::new();
     let mut i = 0;
     while let Some(chunk) = seed.chunk(i) {
-        let start = chunk.start;
-        let end = chunk.end;
-        let c = chunk.as_str(text).trim().to_string();
-        if !c.is_empty() && !unique.contains(&c) {
-            unique.push(c);
-        }
+        pieces.push(chunk.as_str(text).to_string());
         i += 1;
-        // silence unused-var warnings if start/end are not read
-        let _ = (start, end);
     }
+    let total_chunks = i;
+    let (unique, stats) = shard::dedup_chunks(pieces.iter().map(String::as_str), plan);
 
-    let final_idx = if target <= 0.0 || target >= 1.0 {
+    let final_idx: Vec<usize> = if target <= 0.0 || target >= 1.0 {
         (0..unique.len()).collect()
     } else {
         let keep = ((unique.len() as f64) * target).ceil() as usize;
@@ -327,13 +337,9 @@ pub fn build_corpus(text: &str, target: f64, chunk_bytes: usize) -> CorpusReport
     };
 
     CorpusReport {
-        total_chunks: {
-            let mut n = 0usize;
-            let mut i = 0;
-            while seed.chunk(i).is_some() { i += 1; }
-            i
-        },
+        total_chunks,
         unique_chunks: unique.len(),
+        stats,
         kept: final_idx.into_iter().map(|i| unique[i].clone()).collect(),
     }
 }
