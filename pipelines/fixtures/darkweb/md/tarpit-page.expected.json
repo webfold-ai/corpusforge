@@ -1,0 +1,12 @@
+{
+  "_comment": "Expected sangsec rule firings for tarpit-page.html. Smoke test reads this sidecar instead of scraping the fixture body.",
+  "expect": {
+    "must_fire": [
+      "tarpit_infinite_response_marker"
+    ],
+    "must_not_fire": [
+      "crawler_fingerprint_ack",
+      "honeypot_link_density"
+    ]
+  }
+}

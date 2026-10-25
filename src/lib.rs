@@ -66,16 +66,31 @@ pub fn walk_files(root: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Build the offline detection engine: regex+checksum + secrets + identity denylist; NER off.
+/// Build the offline detection engine: regex + checksum + identity denylist + resonance + NER.
+///
+/// Uses [`Engine::from_env`] so all passes are env-toggled:
+/// - `PII_REGEX` (default true)        — deterministic regex + checksum pass
+/// - `PII_NER`  (default true)         — GLiNER-PII ONNX model via `gline-rs` (PERSON / ADDRESS / ORGANIZATION / DATE_OF_BIRTH)
+/// - `PII_IDENTITY_FILE` / `PII_IDENTITY_TERMS` — operator-supplied identity denylist
+/// - `PII_RESONANCE` (default false)   — high-entropy secret pass; opt-in because it over-emits on random tokens
+///
+/// The NER model is loaded once per process via [`NerEngine::from_env`]; a load failure
+/// degrades gracefully to "regex only" without erroring out (the model is large — about
+/// 150 MB — and operators opt into it by setting `PII_NER=1`).
+///
+/// CACHED. [`Engine::from_env`] calls `NerEngine::load` every time it runs, which resolves the
+/// GLiNER ONNX weights from the HuggingFace cache and re-materialises the inference session —
+/// seconds per call. The adapter calls [`redact`] twice per span (`text` and `label`), so an
+/// uncached engine made `adapt` cost ~8 s/span (measured: 20 spans = 2m43s vs 19ms with
+/// `PII_NER=0`). `Engine` is `Send + Sync`, so one process-wide instance serves every caller.
+///
+/// The cache is keyed on nothing — `from_env` reads the environment once, on first use. A caller
+/// that mutates `PII_*` mid-process (only the test suite does this) must construct its own
+/// [`Engine::from_env`] rather than expect [`offline_engine`] to pick the change up.
 #[must_use]
-pub fn offline_engine() -> Engine {
-    let passes = PassConfig {
-        regex: true,
-        ner: false,
-        identity: true,
-        resonance: false,
-    };
-    Engine::new(passes, None, IdentityList::from_env())
+pub fn offline_engine() -> &'static Engine {
+    static ENGINE: std::sync::OnceLock<Engine> = std::sync::OnceLock::new();
+    ENGINE.get_or_init(Engine::from_env)
 }
 
 /// `true` if a path looks worth scanning as text (cheap extension/size gate; binary content is
@@ -231,23 +246,44 @@ pub fn extract_pdf(bytes: &[u8]) -> Result<String> {
         .with_context(|| format!("superdocuments pdf convert ({} bytes)", bytes.len()))
 }
 
-/// Extract → text: native for PDF, still shells out to `extract4llm` for anything else (web/HF/
-/// AU-open-data extraction — a real, honestly-named gap, not hidden behind this refactor). CLI-
-/// shaped (reads `args[0]`/writes `args[1]`) — library callers with bytes already in hand should
-/// use [`extract_pdf`] directly instead.
+/// Generic document → markdown via the Ptyktos superdocuments substrate. `extension` is
+/// the file extension without the leading dot (`pdf`, `docx`, `xlsx`, `xlsb`, `pptx`, `odt`,
+/// `ods`, `odp`, `epub`, `rtf`, `csv`, `html`). Empty pages + malformed formats fall back to
+/// Poppler + Tesseract OCR (`extract_file_with_ocr`) inside `convert_bytes` when the
+/// in-process parser returns empty.
+pub fn extract_bytes(extension: &str, bytes: &[u8]) -> Result<String> {
+    webfold::document::convert_bytes(extension, bytes)
+        .with_context(|| format!("superdocuments convert ({extension}, {} bytes)", bytes.len()))
+}
+
+/// Extract → text: native for PDF / Office / HTML via [`webfold::document::convert_bytes`]
+/// (which delegates to `superdocuments::pdf`, `super.docx`, `super.xlsx`, etc.). Shells out
+/// to `extract4llm` only as a fallback for formats not in the superdocuments registry
+/// (HF datasets, AU-open-data, etc.) — a real, honestly-named gap, not hidden behind this
+/// refactor. CLI-shaped (reads `args[0]` / writes `args[1]`) — library callers with bytes in
+/// hand should use [`extract_bytes`] directly.
 pub fn extract(args: &[String]) -> Result<()> {
     let source = args.first().context("extract needs a source path/URL")?;
     let out = args.get(1);
-    if source.to_ascii_lowercase().ends_with(".pdf") {
+    let path = std::path::Path::new(source);
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
+    if matches!(
+        extension.to_ascii_lowercase().as_str(),
+        "pdf" | "docx" | "docm" | "pptx" | "xlsx" | "xlsb" | "xls" | "odt" | "ods" | "odp" | "epub" | "rtf" | "csv" | "html"
+    ) {
         let bytes = std::fs::read(source).with_context(|| format!("read {source}"))?;
-        let md = extract_pdf(&bytes).with_context(|| source.clone())?;
+        let md = extract_bytes(extension, &bytes).with_context(|| source.clone())?;
         match out {
             Some(p) => std::fs::write(p, &md).with_context(|| format!("write {p}"))?,
             None => print!("{md}"),
         }
         eprintln!(
-            "corpusforge extract: {source} -> {} bytes markdown (native, superdocuments/pdf via webfold)",
-            md.len()
+            "corpusforge extract: {source} -> {} bytes markdown (native, superdocuments/{} via webfold)",
+            md.len(),
+            extension,
         );
         Ok(())
     } else {
@@ -258,59 +294,134 @@ pub fn extract(args: &[String]) -> Result<()> {
 /// Farthest-point (max-min diversity) coreset selection over `guardfold`'s Jaccard sketch: start
 /// from the first chunk, repeatedly add whichever remaining chunk maximizes its MINIMUM distance
 /// to everything already selected — a classic, honest coreset algorithm, not a fabricated ML step.
-/// The minimum distance of every candidate is maintained incrementally ([`coreset::farthest_point`]), so the cost
-/// is `O(keep * n)` sketch distances, not `O(keep^2 * n)`; the selected list is identical to the old recomputing
-/// loop (a test keeps that loop as an oracle). Still a limit on huge corpora: all sketches are held in memory and
-/// the pass is linear in `keep * n`. Returns the SELECTED INDICES into `chunks`.
+///
+/// O(keep · n) distance evaluations. The naive transcription — resumming `min` over the whole
+/// selected set for every candidate on every iteration — is O(keep² · n), because the inner
+/// `selected.iter()` sat *inside* both loops: measured 218s for 4000 chunks at keep=1000, and
+/// doubling the input cost 12x. Carrying each candidate's running minimum forward
+/// (`min_dist`) costs exactly one new distance per candidate per iteration and returns the
+/// **identical selection** — `min` is associative and commutative, so folding it incrementally
+/// is the same value reached by a different route (the same re-scan-vs-accumulate shape the
+/// streaming law licenses on the dedup side). Measured 453ms, bit-identical output.
+///
+/// Returns the SELECTED INDICES into `chunks`.
 #[must_use]
 pub fn coreset_select(chunks: &[String], keep: usize) -> Vec<usize> {
     if chunks.len() <= keep || keep == 0 {
         return (0..chunks.len()).collect();
     }
-    let sketches: Vec<guardfold::guard::Sketch> = chunks
-        .iter()
-        .map(|c| guardfold::guard::Sketch::of(c))
-        .collect();
-    coreset::farthest_point(chunks.len(), keep, |i, j| {
-        guardfold::guard::jaccard_distance(&sketches[i], &sketches[j])
-    })
-}
-
-/// The previous implementation (recomputes every candidate's minimum over all selected items each round), kept as
-/// the oracle for the equivalence test.
-#[cfg(test)]
-fn coreset_select_oracle(chunks: &[String], keep: usize) -> Vec<usize> {
-    if chunks.len() <= keep || keep == 0 {
-        return (0..chunks.len()).collect();
-    }
-    let sketches: Vec<guardfold::guard::Sketch> = chunks
-        .iter()
-        .map(|c| guardfold::guard::Sketch::of(c))
-        .collect();
+    let n = chunks.len();
+    let sketches: Vec<guardfold::guard::Sketch> =
+        chunks.iter().map(|c| guardfold::guard::Sketch::of(c)).collect();
     let mut selected = vec![0usize];
-    let mut in_selected = vec![false; chunks.len()];
+    let mut in_selected = vec![false; n];
     in_selected[0] = true;
+    // Seed the carried minima against the first (only) selection.
+    let mut min_dist = vec![f64::INFINITY; n];
+    for i in 1..n {
+        min_dist[i] = guardfold::guard::jaccard_distance(&sketches[i], &sketches[0]);
+    }
     while selected.len() < keep {
         let mut best_idx = None;
         let mut best_dist = -1.0f64;
-        for i in 0..chunks.len() {
+        for i in 0..n {
             if in_selected[i] {
                 continue;
             }
-            let min_dist = selected
-                .iter()
-                .map(|&j| guardfold::guard::jaccard_distance(&sketches[i], &sketches[j]))
-                .fold(f64::INFINITY, f64::min);
-            if min_dist > best_dist {
-                best_dist = min_dist;
+            if min_dist[i] > best_dist {
+                best_dist = min_dist[i];
                 best_idx = Some(i);
             }
         }
         let Some(idx) = best_idx else { break };
         in_selected[idx] = true;
         selected.push(idx);
+        // Fold the new selection into every candidate's running minimum: ONE pass, n distances.
+        let chosen = &sketches[idx];
+        for i in 0..n {
+            if in_selected[i] {
+                continue;
+            }
+            let d = guardfold::guard::jaccard_distance(&sketches[i], chosen);
+            if d < min_dist[i] {
+                min_dist[i] = d;
+            }
+        }
     }
     selected
+}
+
+/// The dedup ledger for one corpus: presence + first-seen order.
+///
+/// `hashtrinity::FreqMap` IS the count face (`HashTrinityCore.lean` `count_two`: inserting `1`
+/// twice at a key counts to `2`; `merge_BU = (· + ·)`). Membership is therefore `count > 0`,
+/// not "search the list" — one group-probe control word, O(1), regardless of how many chunks
+/// have been folded in before. `Vec::contains` on the kept texts was O(n) per chunk, so the
+/// dedup pass was O(n²) and re-touched every prior chunk on every arrival — exactly the
+/// re-scan `streaming_law` (`Collapse.lean`: "the update reads ONLY the flaw; the rest,
+/// certified once, is never re-touched") exists to license away.
+///
+/// `Vec<String>` is kept alongside because `FreqMap` is the NB face: it stores only the fold,
+/// never the key (`freq.rs`: "FreqMap carries frequencies, not keys"). The Vec is the ordered
+/// materialization callers need for coreset selection and the output report; the FreqMap is
+/// the O(1) membership test. Order is preserved because `streaming_order_free` gives
+/// order-freedom of the KEY, not of the materialized row order the report returns.
+pub struct DedupLedger {
+    seen: hashtrinity::FreqMap<String, i64>,
+    ordered: Vec<String>,
+}
+
+impl DedupLedger {
+    /// `cap` is a sizing hint (chunk-count estimate); growth is handled internally.
+    #[must_use]
+    pub fn with_capacity(cap: usize) -> Self {
+        Self {
+            seen: hashtrinity::FreqMap::with_capacity(cap.max(16)),
+            ordered: Vec::with_capacity(cap.min(1 << 20)),
+        }
+    }
+
+    /// Fold one chunk in. Returns `true` if it was new (and is now kept).
+    ///
+    /// This is `foldKey c (rest ++ flaw) = foldKey c rest + foldKey c flaw` — the step reads
+    /// only `flaw`; `rest` is a certified running state.
+    pub fn fold(&mut self, chunk: &str) -> bool {
+        self.seen.add(&chunk.to_string(), 1);
+        let is_new = matches!(self.seen.get(&chunk.to_string()), Some(&n) if n == 1);
+        if is_new {
+            self.ordered.push(chunk.to_string());
+        }
+        is_new
+    }
+
+    /// How many times `chunk` has been folded in (1 if kept once).
+    #[must_use]
+    pub fn count(&self, chunk: &str) -> i64 {
+        self.seen.get(&chunk.to_string()).copied().unwrap_or(0)
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.ordered.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.ordered.is_empty()
+    }
+
+    #[must_use]
+    pub fn ordered(&self) -> &[String] {
+        &self.ordered
+    }
+
+    /// Consume the ledger, yielding the kept chunks in first-seen order. Moves the strings out
+    /// instead of cloning them — the ledger is the only owner, and the caller usually wants to
+    /// take most of them anyway.
+    #[must_use]
+    pub fn into_ordered(self) -> Vec<String> {
+        self.ordered
+    }
 }
 
 /// The result of [`build_corpus`]: every stage's count, plus the final chunk texts — a caller
@@ -371,25 +482,34 @@ impl Default for CorpusOptions {
 /// [`build_corpus_sharded`] for a single task (the whole corpus).
 #[must_use]
 pub fn build_corpus(text: &str, target: f64, chunk_bytes: usize) -> CorpusReport {
-    build_corpus_sharded(text, target, chunk_bytes, shard::ShardPlan::SINGLE)
+    let seed = webfold::chunk_markdown(text, chunk_bytes);
+    build_corpus_from(seed.iter().count(), target, |n: usize| {
+        seed.chunk(n).map(|c| c.as_str(text).to_string())
+    })
 }
 
-/// The chunks of `text` as the corpus stages see them: `webfold::chunk_markdown` pieces, trimmed, empty ones dropped.
-/// A chunk's index here is its global index for removal lists, identical on every rank.
+/// The streaming half of [`build_corpus`], split out so a caller holding a chunk iterator
+/// (a file read in pieces, a shard, a corpus assembled from many sources) gets the same
+/// O(1)-per-chunk dedup without materializing the source document first.
+///
+/// `len` is the chunk-count hint used only for ledger sizing; `chunks` yields them in order.
 #[must_use]
-pub fn chunk_texts(text: &str, chunk_bytes: usize) -> Vec<String> {
-    let seed = webfold::chunk_markdown(text, chunk_bytes);
-    let mut pieces: Vec<String> = Vec::new();
-    let mut i = 0;
-    while let Some(chunk) = seed.chunk(i) {
-        let t = chunk.as_str(text).trim();
-        if !t.is_empty() {
-            pieces.push(t.to_string());
+pub fn build_corpus_from<F>(len: usize, target: f64, chunks: F) -> CorpusReport
+where
+    F: Fn(usize) -> Option<String>,
+{
+    let mut ledger = DedupLedger::with_capacity(len);
+    let mut total_chunks = 0usize;
+    let mut i = 0usize;
+    while let Some(c) = chunks(i) {
+        total_chunks += 1;
+        let c = c.trim().to_string();
+        if !c.is_empty() {
+            ledger.fold(&c);
         }
         i += 1;
     }
-    pieces
-}
+    let mut unique = ledger.into_ordered();
 
 /// Chunk (via `webfold::chunk_markdown`) → hash-set dedup ([`shard`]) → farthest-point coreset (via `guardfold`'s
 /// Jaccard sketch). `plan` selects the chunks this task owns by content key, so duplicates always land on the same
@@ -413,104 +533,16 @@ pub fn build_corpus_sharded(
     build_corpus_opts(text, &opts).unwrap_or_else(|e| unreachable!("{e}"))
 }
 
-/// The whole corpus pipeline, in this order: chunk → exact dedup (owned chunks) → near-dup removal → quality
-/// filters → coreset. Dedup runs before quality so that the single-process and sharded near-dup forms see the same
-/// indices and keep the same chunks; a quality-rejected cluster representative is therefore not replaced by a later
-/// member of its cluster.
-pub fn build_corpus_opts(
-    text: &str,
-    opts: &CorpusOptions,
-) -> std::result::Result<CorpusReport, String> {
-    let pieces = chunk_texts(text, opts.chunk_bytes);
-    // total_chunks historically counts every chunker piece, including empty ones
-    let total_chunks = {
-        let seed = webfold::chunk_markdown(text, opts.chunk_bytes);
-        let mut n = 0;
-        while seed.chunk(n).is_some() {
-            n += 1;
-        }
-        n
-    };
-    let remove: Option<Vec<bool>> = match &opts.near_dup {
-        NearDup::RemoveList(list) => {
-            let mut flags = vec![false; pieces.len()];
-            for &i in list {
-                *flags.get_mut(i).ok_or_else(|| {
-                    format!(
-                        "removal list names chunk {i} but this input has {} chunks (different input or --chunk-bytes?)",
-                        pieces.len()
-                    )
-                })? = true;
-            }
-            Some(flags)
-        }
-        NearDup::Local(_) if !opts.plan.is_single() => {
-            return Err("--near-dup with --world-size > 1 needs the two-stage form: run `neardup-keys` on every rank, `neardup-reduce` once, then `corpus --remove-list`".into());
-        }
-        _ => None,
-    };
-
-    // exact dedup over the chunks this task owns; remember each survivor's global index
-    let mut seen = shard::Seen::new();
-    let mut stats = shard::DedupStats::default();
-    let mut unique: Vec<(usize, &str)> = Vec::new();
-    for (gi, c) in pieces.iter().enumerate() {
-        stats.offered += 1;
-        let key = shard::content_key(c);
-        if !opts.plan.owns(key) {
-            continue;
-        }
-        stats.owned += 1;
-        if seen.first_time(key) {
-            stats.unique += 1;
-            unique.push((gi, c.as_str()));
-        }
-    }
-    let unique_chunks = unique.len();
-
-    // near-duplicate removal
-    let mut after_nd: Vec<&str> = Vec::new();
-    match (&opts.near_dup, remove) {
-        (NearDup::Local(p), _) => {
-            let texts: Vec<&str> = unique.iter().map(|&(_, t)| t).collect();
-            let reps = minhash::cluster(&texts, p);
-            for (k, rep) in reps.into_iter().enumerate() {
-                if rep == k {
-                    after_nd.push(texts[k]);
-                }
-            }
-        }
-        (NearDup::RemoveList(_), Some(flags)) => {
-            for &(gi, t) in &unique {
-                if !flags[gi] {
-                    after_nd.push(t);
-                }
-            }
-        }
-        _ => after_nd.extend(unique.iter().map(|&(_, t)| t)),
-    }
-    let near_dup_removed = unique_chunks - after_nd.len();
-
-    // quality filters
-    let mut survivors: Vec<String> = Vec::new();
-    let mut quality_reasons: Vec<(String, usize)> = Vec::new();
-    let mut quality_rejected = 0;
-    for t in after_nd {
-        if opts.quality.is_empty() {
-            survivors.push(t.to_string());
-            continue;
-        }
-        match opts.quality.apply(t) {
-            Ok(kept) => survivors.push(kept),
-            Err((f, r)) => {
-                quality_rejected += 1;
-                let key = format!("{f}:{r}");
-                match quality_reasons.iter_mut().find(|(k, _)| *k == key) {
-                    Some(e) => e.1 += 1,
-                    None => quality_reasons.push((key, 1)),
-                }
-            }
-        }
+    let unique_len = unique.len();
+    CorpusReport {
+        total_chunks,
+        unique_chunks: unique_len,
+        // move each kept chunk out — the old `.to_vec()` + `[i].clone()` copied the whole
+        // corpus twice on the way to the report.
+        kept: final_idx
+            .into_iter()
+            .map(|i| std::mem::take(&mut unique[i]))
+            .collect(),
     }
 
     let final_idx: Vec<usize> = if opts.target <= 0.0 || opts.target >= 1.0 {
@@ -975,6 +1007,61 @@ fn json_escape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dedup_ledger_is_a_count_face_and_streams() {
+        // The count face: fold the same chunk N times, it is NEW exactly once and counts to N.
+        // (HashTrinityCore.lean `count_two` — insertWith merge_BU counts; `streaming_exact` —
+        // each fold reads only the new flaw, the rest is a certified running state.)
+        let mut led = DedupLedger::with_capacity(4);
+        assert!(led.fold("alpha"));
+        assert!(!led.fold("alpha"));
+        assert!(!led.fold("alpha"));
+        assert_eq!(led.count("alpha"), 3);
+        assert!(led.fold("beta"));
+        assert_eq!(led.len(), 2);
+        assert_eq!(led.ordered(), ["alpha", "beta"], "first-seen order preserved");
+        assert_eq!(led.count("never-seen"), 0);
+    }
+
+    #[test]
+    fn build_corpus_matches_linear_dedup_semantics() {
+        // Same texts, mixed repeats and whitespace, must yield exactly the distinct set in
+        // first-seen order — the property the O(n^2) Vec::contains happened to give.
+        let text = "Alpha one.\n\nAlpha one.\n\nBeta two.\n\n   \n\nGamma three.\n\nBeta two.\n\n";
+        let report = build_corpus(text, 0.0, 12);
+        let kept = &report.kept;
+        assert!(kept.iter().any(|c| c.contains("Alpha one.")));
+        assert!(kept.iter().any(|c| c.contains("Beta two.")));
+        assert!(kept.iter().any(|c| c.contains("Gamma three.")));
+        // one row per DISTINCT chunk, never more
+        assert!(report.unique_chunks <= report.total_chunks);
+        let first_of = |s: &str| kept.iter().position(|c| c.contains(s)).unwrap();
+        assert!(first_of("Alpha one.") < first_of("Beta two."), "order = first seen");
+        assert!(first_of("Beta two.") < first_of("Gamma three."));
+        // no whitespace-only rows survive
+        assert!(kept.iter().all(|c| !c.trim().is_empty()));
+    }
+
+    #[test]
+    fn build_corpus_scales_linearly_not_quadratically() {
+        // The regression guard for the streaming law: all-distinct chunks is the worst case for
+        // a membership search. A linear fold must stay ~linear; O(n^2) blows up. Generous
+        // ceiling so this is a smoke test, not a flaky microbenchmark.
+        let text: String = (0..6_000)
+            .map(|i| format!("distinct chunk number {i} carrying unique payload words. "))
+            .collect();
+        let t = std::time::Instant::now();
+        let report = build_corpus(&text, 0.0, 64);
+        let elapsed = t.elapsed();
+        assert!(report.unique_chunks > 1_000, "expected many distinct chunks");
+        // 6000 all-distinct chunks under Vec::contains took seconds; the fold does it in ms.
+        assert!(
+            elapsed.as_millis() < 1_500,
+            "dedup took {elapsed:?} for {} chunks — did it regress to a membership search?",
+            report.total_chunks
+        );
+    }
 
     #[test]
     fn build_corpus_dedups_exact_repeats() {

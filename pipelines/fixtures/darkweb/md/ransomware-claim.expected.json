@@ -1,0 +1,13 @@
+{
+  "_comment": "Expected sangsec rule firings for ransomware-claim.md. Smoke test reads this sidecar instead of scraping the fixture body.",
+  "expect": {
+    "must_fire": [
+      "Dark-web ransomware victim claim"
+    ],
+    "must_not_fire": [
+      "tarpit_infinite_response_marker",
+      "honeypot_link_density",
+      "crawler_fingerprint_ack"
+    ]
+  }
+}
