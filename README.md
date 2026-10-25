@@ -15,7 +15,13 @@ corpusforge scan    <path>            find secrets + PII (offline); exit 2 if an
 corpusforge redact  <in> [-o out]     replace every detected span with [ENTITY_TYPE]
 corpusforge extract <args…>           PDF native; non-PDF → extract4llm
 corpusforge ontology <args…>          → the ontology tagger
-corpusforge corpus  <in> <out> [--target F]   chunk → dedup → coreset
+corpusforge corpus  <in> <out> [--target F] [--rank R --world-size W] [--near-dup | --remove-list F]
+                       [--quality gopher,c4,fineweb] [--chunk-bytes N]
+                                      chunk → dedup → near-dup → quality filters → coreset
+corpusforge neardup-keys <in> <prefix> --rank R --world-size W   sharded near-dup, stage 1
+corpusforge neardup-reduce <prefix> --world-size W              sharded near-dup, stage 2 (writes PREFIX.remove)
+corpusforge tokenize <in> <outdir> [--shard-tokens N]           byte-level token shards + manifest (verified)
+corpusforge tokenize-verify <outdir>                            re-verify a shard directory
 corpusforge adapt   <trace-dir-or-file> <out.jsonl> --kind K --name N [--input-field F]
                                       Auto trace JSONL → redacted witness rows
 corpusforge aibom   [-o out]          → AI-BOM / SBOM generator
@@ -51,3 +57,73 @@ PII_IDENTITY_FILE=identity.tsv ./target/release/corpusforge scan ./some/dir
 
 (Until `pii-svc`'s identity/secret detection lands on `main`, build against its
 `feat/identity-denylist` branch.)
+
+## Sharded corpus runs
+
+`corpusforge corpus IN OUT --rank R --world-size W` is one task of W. Each task reads the whole input and keeps the chunks whose
+content hash (first 128 bits of SHA-256) falls in its partition, so every copy of a chunk meets on one task and the union of all
+tasks' output is exactly what a single run keeps, in input order within each task. Output goes to `OUT.RRRRR-of-WWWWW` and a
+`.done` marker holding the counts is written only after the file is in place; a task with a marker is skipped on rerun. Dedup
+holds hashes in a hashtrinity `Table<u128, bool>`, not the chunk text, and is exact up to a 64-bit coordinate collision in the table (about n^2 / 2^65 over n unique chunks, so about 3e-4 at 1e8 chunks and 3e-2 at 1e9), whose only effect is dropping one unique chunk.
+
+Still not scalable: the coreset (`--target`) is farthest-point selection over all of a task's sketches. It now costs
+`O(keep * n)` sketch distances (the minimum distance of every candidate is kept up to date as items are selected; it used to
+recompute against every selected item, `O(keep^2 * n)`), and returns exactly the same indices as before (`src/coreset.rs`
+tests compare it with the old loop on random sketches, including heavy ties). All sketches are still held in memory and it runs
+per task on that task's survivors.
+
+### Near-duplicate removal
+
+`corpusforge corpus IN OUT --near-dup` runs exact dedup, then MinHash clustering (`src/minhash.rs`: word 5-gram shingles, a
+fixed-seed 64-bit hash family, 14 bands x 8 rows by default, `--shingle/--bands/--rows`, banded union-find) over the survivors and
+keeps the lowest-index chunk of each cluster. It needs a single task: near-duplicates do not share a content hash, so they do not
+meet on one rank, and `--near-dup` with `--world-size > 1` is refused with a pointer to the sharded form.
+
+Sharded two-stage form, which fits the rank/world-size model:
+
+```sh
+for R in 0 1 2 3; do corpusforge neardup-keys IN PREFIX --rank $R --world-size 4; done   # each rank: band keys of its chunks
+corpusforge neardup-reduce PREFIX --world-size 4                                          # writes PREFIX.remove
+for R in 0 1 2 3; do corpusforge corpus IN OUT --remove-list PREFIX.remove --rank $R --world-size 4; done
+```
+
+Stage 1 hashes the chunks with `index % world == rank` (the index is the position in the trimmed, non-empty chunk list, the same
+on every rank, so use the same `--chunk-bytes` everywhere) and writes one 24-byte record per chunk and band, then a `.done`
+marker. Stage 2 reads every rank's file (it refuses a missing marker, a truncated file, disagreeing chunk counts or MinHash
+parameters), unions chunks that share a (band, key) bucket and writes the chunk indices to drop. Tests (`src/minhash.rs`,
+`src/lib.rs`) check that the removal list equals the single-process one for world sizes 1 to 64, in any record order, through
+files, and that the union of the ranks' `--remove-list` outputs equals the single-process `--near-dup` output. Limit: stage 2 is
+one process holding a table entry per distinct bucket and a union-find over all chunks, so its memory grows with chunks x bands;
+only stage 1 and the final pass parallelize. Candidate probability for Jaccard similarity `s` is `1 - (1 - s^8)^14`, so the
+result is a probabilistic near-duplicate filter, not an exact one.
+
+### Quality filters (`src/quality.rs`)
+
+`corpusforge corpus ... --quality gopher,c4,fineweb` (also `gopher-rep`, or `all`) applies ports of datatrove's
+`GopherQualityFilter`, `GopherRepetitionFilter`, `C4QualityFilter` and `FineWebQualityFilter`, with datatrove's default
+thresholds, rule order and reject reasons (`gopher_short_doc`, `dup_para_frac`, `top_3_gram`, `line_punct_ratio`, ...); the
+per-reason counts are printed. `C4` also rewrites a kept document to its kept lines, as datatrove does. Each rule has a
+hand-built passing and failing document in the unit tests. Things to know:
+
+* The unit of judgement is a chunk (1000 bytes by default, `--chunk-bytes`), because `corpus` has no document model; raise
+  `--chunk-bytes` to judge document-sized pieces. Quality runs after dedup and near-dup, before the coreset, so the sharded and
+  single-process near-dup forms keep the same chunks.
+* datatrove splits words and sentences with NLTK. NLTK is not used here: `split_words` / `split_sentences` are rule-based
+  approximations (punctuation split off, contractions split, `...` one token; sentences end at `.!?` plus whitespace plus a
+  non-lowercase letter, except after common abbreviations and initials). Rules that count words or sentences can differ from
+  datatrove on unusual punctuation. This port has not been compared with datatrove output on a corpus.
+* The C4 bad-words list is not ported (datatrove's `C4QualityFilter` does not include it either).
+
+### Tokenized shards (`src/tokshard.rs`)
+
+`corpusforge tokenize IN OUTDIR --shard-tokens N` splits `IN` into documents on the `corpus` output separator
+(`--delimiter` to change it; a file without it is one document), tokenizes with the byte-level tokenizer (vocabulary 256, id
+`byte-256-v1`) and writes `OUTDIR/shard-NNNNN.bin` (little-endian `u16` token ids; `u32` when a tokenizer's ids exceed 65535),
+`shard-NNNNN.idx` (document-boundary offsets, `docs + 1` little-endian `u64` token offsets) and `manifest.json` (tokenizer id,
+vocab size, dtype, token and document counts, source SHA-256 and byte count, and per shard its token count, document count and the
+SHA-256 of the `.bin` and `.idx`). Documents are never split across shards (a document longer than `N` is a shard of its own);
+empty documents are skipped; the manifest is written last. After writing, the command reads everything back through the
+verifying reader, and `corpusforge tokenize-verify OUTDIR` re-checks a directory later: the reader recomputes each file's SHA-256
+before returning content, so a flipped byte is an error, as is a wrong token count, a bad index, a path outside the directory,
+or totals that disagree. The tests cover the round trip, flipped bytes in `.bin` and `.idx`, truncation, tampered manifests and
+the `u32` path.

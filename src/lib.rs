@@ -14,6 +14,12 @@ use std::path::{Path, PathBuf};
 
 use pii_core::{merge_spans, Engine, IdentityList, PassConfig};
 
+pub mod coreset;
+pub mod minhash;
+pub mod quality;
+pub mod shard;
+pub mod tokshard;
+
 /// A plain `String` error — no `anyhow`. See `feedback_no_generic_rust_deps` in the assistant's
 /// own memory: hashtrinity/hand-rolling covers this class of dependency, so this crate doesn't
 /// pull it in. A ~15-line hand-rolled `Result` + a one-method `Context` trait (mirroring anyhow's
@@ -422,15 +428,58 @@ impl DedupLedger {
 /// (a training pipeline, `autofold`'s own witness prep) consumes `.kept` directly.
 pub struct CorpusReport {
     pub total_chunks: usize,
+    /// Owned first occurrences after exact dedup.
     pub unique_chunks: usize,
     pub kept: Vec<String>,
+    /// What this task saw: chunks offered, owned by its partition, and first occurrences.
+    pub stats: shard::DedupStats,
+    /// Unique chunks dropped as near-duplicates (0 unless near-dup was requested).
+    pub near_dup_removed: usize,
+    /// Chunks rejected by the quality filters.
+    pub quality_rejected: usize,
+    /// `("filter:reason", count)` for every reject reason seen, in first-seen order.
+    pub quality_reasons: Vec<(String, usize)>,
 }
 
-/// Chunk (via `webfold::chunk_markdown` — the canonical Ptyktos chunking primitive, the same
-/// boundary-respecting reader that backs webfold's own RAG ingestion) → exact-hash dedup →
-/// farthest-point coreset (via `guardfold`'s Jaccard sketch). Pure: takes text, returns the
-/// chunk list, no file I/O. `target` is the fraction of UNIQUE chunks to keep after dedup
-/// (`0.0` or `>=1.0` = dedup only).
+/// How near-duplicate removal is done.
+#[derive(Clone, Debug, Default)]
+pub enum NearDup {
+    /// Exact dedup only.
+    #[default]
+    Off,
+    /// MinHash-cluster the exact-dedup survivors in this process and keep each cluster's lowest-index chunk.
+    /// Needs a single task (`ShardPlan::SINGLE`): near-duplicates do not share a content hash, so they do not meet on
+    /// one rank. For ranks use the two-stage form ([`minhash::write_band_keys`], [`minhash::reduce_band_keys`]).
+    Local(minhash::MinHashParams),
+    /// Drop the chunks whose index (position in [`chunk_texts`]) is in this list, as written by
+    /// [`minhash::reduce_band_keys`].
+    RemoveList(Vec<usize>),
+}
+
+/// Everything [`build_corpus_opts`] can do.
+#[derive(Clone, Debug)]
+pub struct CorpusOptions {
+    /// Fraction of the surviving chunks to keep by coreset (`0.0` or `>= 1.0`: keep all).
+    pub target: f64,
+    pub chunk_bytes: usize,
+    pub plan: shard::ShardPlan,
+    pub near_dup: NearDup,
+    pub quality: quality::QualitySet,
+}
+
+impl Default for CorpusOptions {
+    fn default() -> Self {
+        Self {
+            target: 0.0,
+            chunk_bytes: 1000,
+            plan: shard::ShardPlan::SINGLE,
+            near_dup: NearDup::Off,
+            quality: quality::QualitySet::default(),
+        }
+    }
+}
+
+/// [`build_corpus_sharded`] for a single task (the whole corpus).
 #[must_use]
 pub fn build_corpus(text: &str, target: f64, chunk_bytes: usize) -> CorpusReport {
     let seed = webfold::chunk_markdown(text, chunk_bytes);
@@ -462,12 +511,27 @@ where
     }
     let mut unique = ledger.into_ordered();
 
-    let final_idx = if target <= 0.0 || target >= 1.0 {
-        (0..unique.len()).collect()
-    } else {
-        let keep = ((unique.len() as f64) * target).ceil() as usize;
-        coreset_select(&unique, keep.max(1))
+/// Chunk (via `webfold::chunk_markdown`) → hash-set dedup ([`shard`]) → farthest-point coreset (via `guardfold`'s
+/// Jaccard sketch). `plan` selects the chunks this task owns by content key, so duplicates always land on the same
+/// task and per-task dedup is globally exact; `ShardPlan::SINGLE` keeps everything. Pure: takes text, returns the
+/// chunk list, no file I/O. `target` is the fraction of this task's UNIQUE chunks to keep after dedup (`0.0` or
+/// `>=1.0` = dedup only). `total_chunks` counts every chunk the chunker produced, owned or not.
+#[must_use]
+pub fn build_corpus_sharded(
+    text: &str,
+    target: f64,
+    chunk_bytes: usize,
+    plan: shard::ShardPlan,
+) -> CorpusReport {
+    let opts = CorpusOptions {
+        target,
+        chunk_bytes,
+        plan,
+        ..CorpusOptions::default()
     };
+    // Off needs no validation, so this cannot fail.
+    build_corpus_opts(text, &opts).unwrap_or_else(|e| unreachable!("{e}"))
+}
 
     let unique_len = unique.len();
     CorpusReport {
@@ -480,6 +544,26 @@ where
             .map(|i| std::mem::take(&mut unique[i]))
             .collect(),
     }
+
+    let final_idx: Vec<usize> = if opts.target <= 0.0 || opts.target >= 1.0 {
+        (0..survivors.len()).collect()
+    } else {
+        let keep = ((survivors.len() as f64) * opts.target).ceil() as usize;
+        coreset_select(&survivors, keep.max(1))
+    };
+
+    Ok(CorpusReport {
+        total_chunks,
+        unique_chunks,
+        stats,
+        near_dup_removed,
+        quality_rejected,
+        quality_reasons,
+        kept: final_idx
+            .into_iter()
+            .map(|i| survivors[i].clone())
+            .collect(),
+    })
 }
 
 /// Adapter settings for Auto-style trace JSONL → modelfold-style witness rows.
@@ -1058,5 +1142,212 @@ mod tests {
         let report = adapt_auto_trace_jsonl(trace, &cfg).unwrap();
         assert_eq!(report.divergent_inputs, 1);
         assert!(report.rows.is_empty());
+    }
+
+    fn lcg_text(seed: u64, words: usize) -> String {
+        let mut s = seed.wrapping_mul(0x2545_f491_4f6c_dd1d).wrapping_add(1);
+        (0..words)
+            .map(|_| {
+                s = s
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                format!("w{:x}", s >> 40)
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn coreset_select_matches_the_old_implementation_on_random_chunks() {
+        for seed in 0..12u64 {
+            let chunks: Vec<String> = (0..70u64)
+                .map(|i| lcg_text(seed * 1000 + i % 23, 8 + (i as usize % 9)))
+                .collect();
+            for keep in [0, 1, 2, 5, 17, 35, 69, 70, 90] {
+                assert_eq!(
+                    coreset_select(&chunks, keep),
+                    coreset_select_oracle(&chunks, keep),
+                    "seed {seed} keep {keep}"
+                );
+            }
+        }
+    }
+
+    /// A corpus of paragraphs, each of which fills one chunk: distinct, exact copies, and one-word edits.
+    fn near_dup_corpus() -> (String, usize) {
+        let mut paras: Vec<String> = Vec::new();
+        for i in 0..24u64 {
+            let fam = i % 6;
+            let mut words: Vec<String> = lcg_text(40 + fam, 120)
+                .split(' ')
+                .map(String::from)
+                .collect();
+            match i % 3 {
+                0 => {}
+                1 => words[(i as usize) % 100 + 3] = format!("edit{i}"),
+                _ => {
+                    words = lcg_text(700 + i, 120)
+                        .split(' ')
+                        .map(String::from)
+                        .collect()
+                }
+            }
+            paras.push(words.join(" "));
+        }
+        (paras.join("\n\n"), 900)
+    }
+
+    #[test]
+    fn near_dup_local_drops_near_copies_and_keeps_lowest_index() {
+        let (text, cb) = near_dup_corpus();
+        let plain = CorpusOptions {
+            chunk_bytes: cb,
+            ..CorpusOptions::default()
+        };
+        let base = build_corpus_opts(&text, &plain).unwrap();
+        let nd = CorpusOptions {
+            near_dup: NearDup::Local(minhash::MinHashParams::default()),
+            ..plain.clone()
+        };
+        let r = build_corpus_opts(&text, &nd).unwrap();
+        assert!(base.unique_chunks > 4);
+        assert!(r.near_dup_removed > 0, "{} unique", r.unique_chunks);
+        assert_eq!(r.kept.len(), base.unique_chunks - r.near_dup_removed);
+        // every kept chunk is one of the exact-dedup survivors, in input order
+        let mut at = 0;
+        for k in &r.kept {
+            at += base.kept[at..]
+                .iter()
+                .position(|b| b == k)
+                .expect("kept is a subsequence");
+            at += 1;
+        }
+        // the first chunk is always kept
+        assert_eq!(r.kept[0], base.kept[0]);
+    }
+
+    #[test]
+    fn two_stage_near_dup_matches_single_process_for_every_world_size() {
+        let (text, cb) = near_dup_corpus();
+        let chunks = chunk_texts(&text, cb);
+        let refs: Vec<&str> = chunks.iter().map(String::as_str).collect();
+        let p = minhash::MinHashParams::default();
+        let single = build_corpus_opts(
+            &text,
+            &CorpusOptions {
+                chunk_bytes: cb,
+                near_dup: NearDup::Local(p),
+                ..CorpusOptions::default()
+            },
+        )
+        .unwrap();
+        for world in [1usize, 2, 3, 4] {
+            let dir = std::env::temp_dir().join(format!("cf_nd2_{world}_{}", std::process::id()));
+            std::fs::remove_dir_all(&dir).ok();
+            std::fs::create_dir_all(&dir).unwrap();
+            let prefix = dir.join("nd");
+            for rank in 0..world {
+                minhash::write_band_keys(&prefix, &refs, &p, rank, world).unwrap();
+            }
+            let (_, removals) = minhash::reduce_band_keys(&prefix, world).unwrap();
+            // each rank applies the list to the chunks it owns by content key
+            let mut union: Vec<String> = Vec::new();
+            for rank in 0..world {
+                let r = build_corpus_opts(
+                    &text,
+                    &CorpusOptions {
+                        chunk_bytes: cb,
+                        plan: shard::ShardPlan::new(rank, world).unwrap(),
+                        near_dup: NearDup::RemoveList(removals.clone()),
+                        ..CorpusOptions::default()
+                    },
+                )
+                .unwrap();
+                union.extend(r.kept);
+            }
+            let mut a = union.clone();
+            a.sort();
+            let mut b = single.kept.clone();
+            b.sort();
+            assert_eq!(
+                a, b,
+                "world {world}: union of ranks equals the single-process near-dup result"
+            );
+            std::fs::remove_dir_all(&dir).ok();
+        }
+    }
+
+    #[test]
+    fn near_dup_local_refuses_multiple_ranks_and_bad_removal_lists() {
+        let (text, cb) = near_dup_corpus();
+        let e = build_corpus_opts(
+            &text,
+            &CorpusOptions {
+                chunk_bytes: cb,
+                plan: shard::ShardPlan::new(0, 2).unwrap(),
+                near_dup: NearDup::Local(minhash::MinHashParams::default()),
+                ..CorpusOptions::default()
+            },
+        );
+        assert!(e.is_err_and(|m| m.contains("two-stage")));
+        let e = build_corpus_opts(
+            &text,
+            &CorpusOptions {
+                chunk_bytes: cb,
+                near_dup: NearDup::RemoveList(vec![9999]),
+                ..CorpusOptions::default()
+            },
+        );
+        assert!(e.is_err_and(|m| m.contains("removal list names chunk 9999")));
+    }
+
+    #[test]
+    fn quality_filters_apply_after_dedup_and_are_counted() {
+        let good = "The old lighthouse keeper climbed the spiral stairs every evening to light the lamp. \
+                    Fishermen returning from the cold northern waters watched for that steady beam of light. \
+                    A storm had been gathering over the horizon since early morning, and the wind was rising. \
+                    Nobody in the village could remember a winter that had begun with such heavy rain. \
+                    She wrote her name in the visitors book and asked whether the tower was open to guests. \
+                    Children from the school collected shells along the beach and sorted them by colour.";
+        let junk = "#a ".repeat(200);
+        let text = format!("{good}\n\n{junk}\n\n{good}\n\n{junk}x");
+        let q = quality::QualitySet::parse("gopher,c4,fineweb").unwrap();
+        let opts = CorpusOptions {
+            chunk_bytes: 600,
+            quality: q.clone(),
+            ..CorpusOptions::default()
+        };
+        let r = build_corpus_opts(&text, &opts).unwrap();
+        // expected: exact-dedup the chunks, then every chunk the filters reject is counted
+        let chunks = chunk_texts(&text, 600);
+        let mut uniq: Vec<&String> = Vec::new();
+        for c in &chunks {
+            if !uniq.contains(&c) {
+                uniq.push(c);
+            }
+        }
+        let want_rejected = uniq.iter().filter(|c| q.apply(c).is_err()).count();
+        assert_eq!(r.unique_chunks, uniq.len());
+        assert_eq!(r.quality_rejected, want_rejected);
+        assert!(want_rejected >= 1, "the junk chunks must be rejected");
+        assert_eq!(r.kept.len(), uniq.len() - want_rejected);
+        assert_eq!(
+            r.quality_reasons.iter().map(|(_, n)| n).sum::<usize>(),
+            want_rejected
+        );
+        assert!(r
+            .quality_reasons
+            .iter()
+            .any(|(k, _)| k.starts_with("gopher:")));
+        let off = build_corpus_opts(
+            &text,
+            &CorpusOptions {
+                chunk_bytes: 600,
+                ..CorpusOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(off.quality_rejected, 0);
+        assert_eq!(off.kept.len(), uniq.len());
     }
 }

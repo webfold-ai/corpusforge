@@ -8,7 +8,10 @@
 //! corpusforge redact  <in> [-o out]     replace every detected span with [ENTITY_TYPE]
 //! corpusforge extract <args…>           PDF native (webfold::document → superdocuments::pdf); non-PDF → `webfold source` once W1–W7 land
 //! corpusforge ontology <args…>          → the ontology tagger
-//! corpusforge corpus  <in> <out> [opts] chunk (webfold::chunk_markdown) → dedup → coreset (guardfold), native
+//! corpusforge corpus  <in> <out> [opts] chunk (webfold::chunk_markdown) → dedup → [--near-dup] → [--quality gopher,c4,fineweb] → coreset
+//! corpusforge neardup-keys <in> <prefix> --rank R --world-size W   stage 1 of sharded near-dup removal (band keys)
+//! corpusforge neardup-reduce <prefix> --world-size W              stage 2: writes PREFIX.remove for `corpus --remove-list`
+//! corpusforge tokenize <in> <outdir> --shard-tokens N             byte-level .bin shards + index + manifest.json, verified
 //! corpusforge adapt   <in> <out> --kind K --name N [opts] Auto trace JSONL → witness rows
 //! corpusforge aibom   [-o out]          → AI-BOM / SBOM generator
 //! corpusforge pipeline <src> <out>      extract → scan → redact → corpus → aibom, end to end
@@ -70,7 +73,79 @@ enum Cmd {
         /// Coreset fraction of unique chunks to keep (0 = dedup only).
         #[arg(long, default_value = "0.0")]
         target: String,
+        /// This task's rank (0-based). With --world-size, the task keeps only the chunks whose content hash falls in
+        /// its partition, so duplicates meet on one task and the union of all ranks equals a single run.
+        #[arg(long, default_value_t = 0)]
+        rank: usize,
+        /// Number of tasks. Output goes to OUT.NNNNN-of-NNNNN with an OUT.NNNNN-of-NNNNN.done marker; a finished
+        /// task is skipped on rerun.
+        #[arg(long, default_value_t = 1)]
+        world_size: usize,
+        /// Chunk size in bytes for `webfold::chunk_markdown`. Quality filters run per chunk, so raise this to judge
+        /// document-sized pieces.
+        #[arg(long, default_value_t = 1000)]
+        chunk_bytes: usize,
+        /// After exact dedup, drop near-duplicate chunks (MinHash, keeps the lowest-index chunk of each cluster).
+        /// Single task only; with --world-size use `neardup-keys` / `neardup-reduce` and `--remove-list`.
+        #[arg(long)]
+        near_dup: bool,
+        /// Removal list written by `neardup-reduce` (chunk indices to drop). Works with --rank/--world-size.
+        #[arg(long)]
+        remove_list: Option<PathBuf>,
+        /// MinHash word n-gram size.
+        #[arg(long, default_value_t = 5)]
+        shingle: usize,
+        /// MinHash LSH bands.
+        #[arg(long, default_value_t = 14)]
+        bands: usize,
+        /// MinHash rows per band.
+        #[arg(long, default_value_t = 8)]
+        rows: usize,
+        /// Quality filters, comma separated and applied in order: gopher, gopher-rep, c4, fineweb (or all).
+        #[arg(long, default_value = "")]
+        quality: String,
     },
+    /// Stage 1 of sharded near-duplicate removal: this rank writes MinHash band keys for its chunks
+    /// (chunk index % world-size == rank) to PREFIX.keys.RRRRR-of-WWWWW.
+    NeardupKeys {
+        /// Input file (the same file and --chunk-bytes on every rank).
+        input: String,
+        /// Output prefix shared by all ranks.
+        prefix: PathBuf,
+        #[arg(long, default_value_t = 0)]
+        rank: usize,
+        #[arg(long, default_value_t = 1)]
+        world_size: usize,
+        #[arg(long, default_value_t = 1000)]
+        chunk_bytes: usize,
+        #[arg(long, default_value_t = 5)]
+        shingle: usize,
+        #[arg(long, default_value_t = 14)]
+        bands: usize,
+        #[arg(long, default_value_t = 8)]
+        rows: usize,
+    },
+    /// Stage 2: read every rank's band keys and write PREFIX.remove, the chunk indices to drop.
+    NeardupReduce {
+        prefix: PathBuf,
+        #[arg(long)]
+        world_size: usize,
+    },
+    /// Tokenize a corpus file (documents separated by the corpus output delimiter) with the byte-level tokenizer
+    /// into OUT/shard-NNNNN.bin + .idx and OUT/manifest.json, then verify what was written.
+    Tokenize {
+        input: PathBuf,
+        /// Output directory.
+        out: PathBuf,
+        /// Target tokens per shard (documents are not split).
+        #[arg(long, default_value_t = 1_000_000)]
+        shard_tokens: usize,
+        /// Document delimiter in the input (default: the `corpus` output separator).
+        #[arg(long, default_value = "\n---CHUNK---\n")]
+        delimiter: String,
+    },
+    /// Verify a tokenized shard directory (sha256 of every file, index, totals).
+    TokenizeVerify { dir: PathBuf },
     /// Auto trace JSONL → governed witness rows for modelfold/autofold training. Selects one
     /// span kind/name, optionally reads one top-level input field, redacts text/output labels,
     /// drops divergent repeated inputs, assigns stable class ids, and writes JSONL rows containing
@@ -153,21 +228,177 @@ fn run_redact(input: &str, out: Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-fn run_corpus(input: &str, out: &str, target: f64) -> Result<()> {
+/// Everything `corpus` takes beyond the two paths.
+struct CorpusArgs {
+    target: f64,
+    plan: corpusforge::shard::ShardPlan,
+    chunk_bytes: usize,
+    near_dup: Option<corpusforge::minhash::MinHashParams>,
+    remove_list: Option<PathBuf>,
+    quality: corpusforge::quality::QualitySet,
+}
+
+impl CorpusArgs {
+    fn plain(target: f64, plan: corpusforge::shard::ShardPlan) -> Self {
+        CorpusArgs {
+            target,
+            plan,
+            chunk_bytes: 1000,
+            near_dup: None,
+            remove_list: None,
+            quality: corpusforge::quality::QualitySet::default(),
+        }
+    }
+}
+
+fn run_corpus(input: &str, out: &str, a: CorpusArgs) -> Result<()> {
+    use corpusforge::shard;
+    let plan = a.plan;
+    let shard_out = shard::shard_path(std::path::Path::new(out), plan);
+    if shard::is_done(&shard_out) {
+        eprintln!(
+            "corpusforge corpus: rank {} of {} already done ({}), skipping",
+            plan.rank,
+            plan.world_size,
+            shard_out.display()
+        );
+        return Ok(());
+    }
     let text = std::fs::read_to_string(input).with_context(|| format!("read {input}"))?;
-    const CHUNK_BYTES: usize = 1000;
-    let report = corpusforge::build_corpus(&text, target, CHUNK_BYTES);
+    let near_dup = match (a.near_dup, a.remove_list) {
+        (Some(_), Some(_)) => {
+            return Err(
+                "--near-dup and --remove-list are two ways to do the same step; pass one".into(),
+            )
+        }
+        (Some(p), None) => corpusforge::NearDup::Local(p),
+        (None, Some(path)) => {
+            corpusforge::NearDup::RemoveList(corpusforge::minhash::read_removals(&path)?)
+        }
+        (None, None) => corpusforge::NearDup::Off,
+    };
+    let opts = corpusforge::CorpusOptions {
+        target: a.target,
+        chunk_bytes: a.chunk_bytes,
+        plan,
+        near_dup,
+        quality: a.quality,
+    };
+    let report = corpusforge::build_corpus_opts(&text, &opts)?;
     let mut out_text = String::new();
     for chunk in &report.kept {
         out_text.push_str(chunk);
         out_text.push_str("\n---CHUNK---\n");
     }
-    std::fs::write(out, &out_text).with_context(|| format!("write {out}"))?;
+    shard::write_shard(&shard_out, &out_text, report.stats)
+        .with_context(|| format!("write {}", shard_out.display()))?;
+    let after_nd = report.unique_chunks - report.near_dup_removed;
     eprintln!(
-        "corpusforge corpus: {} chunks -> {} unique (dedup) -> {} kept (coreset, target {target})",
+        "corpusforge corpus: {} chunks -> {} unique (dedup) -> {} after near-dup ({} removed) -> {} after quality ({} rejected) -> {} kept (coreset, target {})",
         report.total_chunks,
         report.unique_chunks,
-        report.kept.len()
+        after_nd,
+        report.near_dup_removed,
+        after_nd - report.quality_rejected,
+        report.quality_rejected,
+        report.kept.len(),
+        a.target
+    );
+    for (reason, n) in &report.quality_reasons {
+        eprintln!("corpusforge corpus: quality reject {reason}: {n}");
+    }
+    Ok(())
+}
+
+fn minhash_params(
+    shingle: usize,
+    bands: usize,
+    rows: usize,
+) -> corpusforge::minhash::MinHashParams {
+    corpusforge::minhash::MinHashParams {
+        shingle,
+        bands,
+        rows,
+    }
+}
+
+fn run_neardup_keys(
+    input: &str,
+    prefix: &std::path::Path,
+    plan: corpusforge::shard::ShardPlan,
+    chunk_bytes: usize,
+    p: corpusforge::minhash::MinHashParams,
+) -> Result<()> {
+    if corpusforge::minhash::keys_done(prefix, plan.rank, plan.world_size) {
+        eprintln!(
+            "corpusforge neardup-keys: rank {} of {} already done, skipping",
+            plan.rank, plan.world_size
+        );
+        return Ok(());
+    }
+    let text = std::fs::read_to_string(input).with_context(|| format!("read {input}"))?;
+    let chunks = corpusforge::chunk_texts(&text, chunk_bytes);
+    let refs: Vec<&str> = chunks.iter().map(String::as_str).collect();
+    let n = corpusforge::minhash::write_band_keys(prefix, &refs, &p, plan.rank, plan.world_size)?;
+    eprintln!(
+        "corpusforge neardup-keys: rank {} of {}: {} chunks in the input, {} band records written to {}",
+        plan.rank,
+        plan.world_size,
+        chunks.len(),
+        n,
+        corpusforge::minhash::keys_path(prefix, plan.rank, plan.world_size).display()
+    );
+    Ok(())
+}
+
+fn run_neardup_reduce(prefix: &std::path::Path, world_size: usize) -> Result<()> {
+    let (n, removals) = corpusforge::minhash::reduce_band_keys(prefix, world_size)?;
+    eprintln!(
+        "corpusforge neardup-reduce: {} chunks, {} near-duplicates to remove, list at {}",
+        n,
+        removals.len(),
+        corpusforge::minhash::remove_path(prefix).display()
+    );
+    Ok(())
+}
+
+fn run_tokenize(
+    input: &std::path::Path,
+    out: &std::path::Path,
+    shard_tokens: usize,
+    delimiter: &str,
+) -> Result<()> {
+    let bytes = std::fs::read(input).with_context(|| format!("read {}", input.display()))?;
+    let m = corpusforge::tokshard::write_corpus(
+        out,
+        &bytes,
+        delimiter,
+        &corpusforge::tokshard::ByteTokenizer,
+        shard_tokens,
+    )?;
+    // read back through the verifying reader
+    let v = corpusforge::tokshard::verify_dir(out)?;
+    corpusforge::tokshard::verify_source(&v, &bytes)?;
+    eprintln!(
+        "corpusforge tokenize: {} documents, {} tokens ({}) in {} shard(s) under {}; verified, source sha256 {}",
+        m.total_docs,
+        m.total_tokens,
+        m.dtype.name(),
+        m.shards.len(),
+        out.display(),
+        m.source_sha256
+    );
+    Ok(())
+}
+
+fn run_tokenize_verify(dir: &std::path::Path) -> Result<()> {
+    let m = corpusforge::tokshard::verify_dir(dir)?;
+    eprintln!(
+        "corpusforge tokenize-verify: ok, {} documents, {} tokens, {} shard(s), tokenizer {}",
+        m.total_docs,
+        m.total_tokens,
+        m.shards.len(),
+        m.tokenizer
     );
     Ok(())
 }
@@ -223,7 +454,11 @@ fn run_pipeline(source: &str, out: &str) -> Result<()> {
     corpusforge::extract(&[source.to_string(), extracted.clone()])?;
     let found = run_scan(std::path::Path::new(&extracted), true, 8 * 1024 * 1024)?;
     run_redact(&extracted, Some(PathBuf::from(&redacted)))?;
-    run_corpus(&redacted, out, 0.0)?;
+    run_corpus(
+        &redacted,
+        out,
+        CorpusArgs::plain(0.0, corpusforge::shard::ShardPlan::SINGLE),
+    )?;
     orchestrate(
         "aibom",
         "python3",
@@ -250,12 +485,58 @@ fn main() -> ExitCode {
         Cmd::Ontology { args } => {
             orchestrate("ontology", "ontology-runtime", &args).map(|()| false)
         }
-        Cmd::Corpus { input, out, target } => {
+        Cmd::Corpus {
+            input,
+            out,
+            target,
+            rank,
+            world_size,
+            chunk_bytes,
+            near_dup,
+            remove_list,
+            shingle,
+            bands,
+            rows,
+            quality,
+        } => {
             let target: f64 = target
                 .parse()
                 .with_context(|| format!("--target {target} is not a number"))?;
-            run_corpus(&input, &out, target).map(|()| false)
+            let plan = corpusforge::shard::ShardPlan::new(rank, world_size)?;
+            let args = CorpusArgs {
+                target,
+                plan,
+                chunk_bytes,
+                near_dup: near_dup.then(|| minhash_params(shingle, bands, rows)),
+                remove_list,
+                quality: corpusforge::quality::QualitySet::parse(&quality)?,
+            };
+            run_corpus(&input, &out, args).map(|()| false)
         }
+        Cmd::NeardupKeys {
+            input,
+            prefix,
+            rank,
+            world_size,
+            chunk_bytes,
+            shingle,
+            bands,
+            rows,
+        } => {
+            let plan = corpusforge::shard::ShardPlan::new(rank, world_size)?;
+            let p = minhash_params(shingle, bands, rows);
+            run_neardup_keys(&input, &prefix, plan, chunk_bytes, p).map(|()| false)
+        }
+        Cmd::NeardupReduce { prefix, world_size } => {
+            run_neardup_reduce(&prefix, world_size).map(|()| false)
+        }
+        Cmd::Tokenize {
+            input,
+            out,
+            shard_tokens,
+            delimiter,
+        } => run_tokenize(&input, &out, shard_tokens, &delimiter).map(|()| false),
+        Cmd::TokenizeVerify { dir } => run_tokenize_verify(&dir).map(|()| false),
         Cmd::Adapt {
             input,
             out,
