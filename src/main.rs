@@ -12,6 +12,7 @@
 //! corpusforge neardup-keys <in> <prefix> --rank R --world-size W   stage 1 of sharded near-dup removal (band keys)
 //! corpusforge neardup-reduce <prefix> --world-size W              stage 2: writes PREFIX.remove for `corpus --remove-list`
 //! corpusforge tokenize <in> <outdir> --shard-tokens N             byte-level .bin shards + index + manifest.json, verified
+//! corpusforge slice <cmd> …             (--features slice) parquet text → nested train rungs + held-out file + manifest; src/slice.rs
 //! corpusforge adapt   <in> <out> --kind K --name N [opts] Auto trace JSONL → witness rows
 //! corpusforge aibom   [-o out]          → AI-BOM / SBOM generator
 //! corpusforge pipeline <src> <out>      extract → scan → redact → corpus → aibom, end to end
@@ -473,6 +474,25 @@ fn run_pipeline(source: &str, out: &str) -> Result<()> {
 }
 
 fn main() -> ExitCode {
+    // `slice` takes its own flags, so it is dispatched before clap sees the arguments.
+    if std::env::args().nth(1).as_deref() == Some("slice") {
+        #[cfg(feature = "slice")]
+        {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            return match corpusforge::slice::run(&args) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("corpusforge slice: {e}");
+                    ExitCode::from(1)
+                }
+            };
+        }
+        #[cfg(not(feature = "slice"))]
+        {
+            eprintln!("corpusforge slice: this binary was built without `--features slice`");
+            return ExitCode::from(1);
+        }
+    }
     let cli = Cli::parse();
     let res: Result<bool> = (|| match cli.cmd {
         Cmd::Scan {
