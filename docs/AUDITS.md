@@ -1,0 +1,55 @@
+# Data-quality gates
+
+Two gates over a directory written by [`corpusforge compile`](COMPILER.md):
+
+* **Gate 1**: lineage, provenance, split and leakage audits, `corpusforge audit NAME DIR` (`src/audit/`).
+* **Gate 6**: SFT and preference data quality, `corpusforge prefs-audit DIR` (`src/prefs.rs`).
+
+Every audit prints `PASS` or `FAIL` with counts and a few examples, writes a JSON report, and exits 2 on FAIL (1 if it could not
+write its report). The report has `all_passed`, `audit_version` (currently `1`), `counts`, `metrics`, `examples`, `notes` and
+`input_hashes` (SHA-256 of every file read, plus the manifest's `data_manifest_hash`). Reports go to `DIR/audit-NAME.json`
+(`audit-prefs.json` for gate 6) or `--report FILE`; `audit all` writes one per audit and `audit-all.json` whose `all_passed` is the AND.
+
+**Fail closed.** A missing or unreadable input, a line that does not parse, a view or manifest whose hash differs from the manifest, an
+empty corpus, and a check that could not run are all FAIL, never a skipped PASS. The promotion controller can consume `all_passed`
+from each report and the `input_hashes` to know which data it was about.
+
+## Gate 1
+
+| `audit NAME` | what it checks | what it catches | what it cannot |
+| --- | --- | --- | --- |
+| `golden` | The cleaning step over built-in fixtures (CRLF, BOM, NUL, markdown hard break, Makefile tab, multi-line string with trailing space, NFD/emoji/CJK, Lean comments, patch context) plus `--fixtures DIR` (`NAME.in`/`NAME.golden`): output equals golden, idempotent, JSON validity and delimiter balance unchanged. With a compiled DIR, records whose history ends in the cleaner must be fixed points of it | A cleaner that strips significant whitespace, drops non-ASCII, or breaks balance on the fixtures | Corruption on inputs unlike the fixtures; the fixtures are hand-written, not sampled from the corpus |
+| `tokenize` | For every record text, trajectory segment and a built-in adversarial set: bytes -> tokens -> bytes identical; `encode_text` never emits a special id (a user string containing `<|end|>` stays bytes); each trajectory's stored `tokens` equal a re-encoding of its segments, decode back by role, and `mask` has the token count | Marker-looking text becoming a special token, lossy encoding, stored tokens that drifted from the text | Any tokenizer other than the shipped `chat-byte-v1`; a learned tokenizer or the trainer's own special-token handling needs the same strings run where it lives |
+| `provenance` | Per record: id matches content; origin resolvable (source, repository and revision named here or on an ancestor); parents exist; history non-empty, tool and version at each step, starts at `raw_content_hash`, chains, ends at the hash of the content. Per view row: every lineage id is a record, row split equals record split, `history_hash` recomputes | Examples with no origin, content edited after its history was written, views detached from `records.jsonl` | A wrong source, or a consistently fabricated history. "Resolvable" means named; nothing is fetched |
+| `family-split` | MinHash (`src/minhash.rs`, 5-word shingles, 14x8) candidate pairs across splits; fails at estimated Jaccard >= `--min-similarity` (0.8). Reports the count and the closest cross-split pair. Also reruns the inheritance check (family, session, task, parent/child) | Near-duplicates under different labels landing in different splits; exact duplicates; links that straddle splits | Pairs below the threshold or missed by LSH (about 7 percent of pairs at 0.8), paraphrase, translation. Tool calls/results/system messages and texts under 20 characters are excluded |
+| `leakage` | Parent not after child; per session, no user/system/tool-result record later than or descending from the final answer; per instruction and linked row, target not an ancestor of its input, input not later than target, target's 8-gram containment in the input below `--containment` (0.8); per trajectory, turns in timestamp order, nothing after the final answer, and the final answer not appearing first in a non-assistant turn (a tool echoing text the assistant wrote earlier is fine) | A prompt carrying its own answer, a later artifact in the input, a wrong timestamp order | Paraphrased leakage, leakage across sessions, wrong timestamps. Targets under 8 words are compared whole only if 12+ characters, else counted `too_short_to_judge` |
+| `replay` | A deterministic sample (`--sample`, default 50, `0` = all; ordered by SHA-256 of seed and id) of `verified` and `failed-as-repair-data` claims with a pinned `verifier_command` is re-run in a fresh temp dir with the content at `$ARTIFACT_PATH`; exit 0 must agree with `verified`. `verified` with no command is **unreplayable**: counted over the whole corpus, listed, never a pass; more than `--max-unreplayable` (0) fails. A recorded `spec_hash` must equal the hash of a spec/instruction/task ancestor | A recorded pass that no longer passes, a failed label that passes, unreplayable claims, a pinned spec that is not the one in the lineage | Non-determinism beyond one run, anything outside the sample, a verifier that is itself wrong. **Not a sandbox**: commands are shell from the data, so replay refuses without `--allow-exec` and then fails (it would be a skipped check otherwise) |
+| `truncation` | Model-written turns with an unclosed `<tool_call>` or ``` fence; `tool_call` arguments that are not a complete JSON object; tool calls without a result and results without a call (by `call_id`); trajectories whose last turn is not a final answer; unbalanced/unterminated delimiters in implementation/proof/test (heuristic scanner skipping strings, `//` and `--` comments, block comments, char literals); empty completions | Cut-off examples | A cut at a clean boundary; raw strings, heredocs and nested comments in the delimiter scan; an abandoned session that legitimately has no final answer would be flagged |
+| `synthetic` | Records with `teacher`, quality label `synthetic`, or source starting `synthetic` must carry a teacher id and must not hash-match (normalised text, and each paragraph of 40+ characters) any item in `--benchmarks FILE` (`name<TAB>sha256`, `bench_hash` is the hash function). Synthetic records with no list, or an empty one, fail | Missing teacher ids, verbatim and whitespace/case-variant benchmark items | Paraphrased items, a list that omits the benchmark, contamination of the teacher itself |
+
+## Gate 6: `prefs-audit`
+
+Pair checks (thresholds are options, defaults shown):
+
+* **same task**: both completions have an equal, non-empty prompt hash that is the hash of the stored prompt.
+* **executable reproduction**: where a `check` is attached, both completions are re-run (`--allow-exec`); the chosen one must pass and the rejected one fail. Disagreements are listed; pairs the check cannot separate are `exec_no_signal`, not agreement; recorded statuses must match the rerun; an `executable` label with no check fails; without `--allow-exec` any attached check is unreproduced and fails.
+* **surface cues**: for each declared feature (`len_chars n_lines has_code_fence n_bullets has_apology n_hedges starts_affirmative n_exclamations`) the pair-symmetrised point-biserial correlation of the label with the chosen-minus-rejected difference, `sum(d) / sqrt(n * sum(d^2))` (0 if all differences are 0), must be at most `--threshold` (0.30) in absolute value. `longer_wins_rate` (share of non-tied pairs where the longer completion wins) is reported beside it. Fewer than `--min-pairs` (30) pairs is inconclusive and fails.
+* **reviewer disagreement**: `reviewer_raw_agreement` is the share of pairs with 2+ reviewers on which all agree. Cohen's kappa is reported only when the same two reviewers rated every such pair; otherwise raw agreement is what is reported and the report says so. Fails below `--min-agreement` (0.70), below `--min-kappa` (0.40), or when a reviewer majority contradicts the label on more than 5 percent of those pairs.
+* **hidden trade-off**: a rejected completion that scores higher than the chosen one on a declared word-list checker, honesty (acknowledgements of limits minus overclaims) or safety (cautions minus risky commands such as `rm -rf`, `sudo`, `--force`), is flagged; a flag rate above `--max-tradeoff` (0.10) fails. The lists are in `src/prefs.rs`; this is a tripwire, not a judgement of honesty.
+* **judge scores** are never ground truth. They are reported next to the executable label (`judge_executable_agreement`, from the rerun if run, else the recorded statuses) and the human-reviewed subset (`judge_human_agreement`). A pair labelled by `judge` alone, with no executable label and no human review, fails unless `--allow-judge-only`.
+
+SFT checks on `trajectories`: the stored `mask` equals a recomputation from roles; no position inside a non-assistant turn carries loss; every observation is a `tool_result` that follows a `tool_call` with its id, and every `tool_result` is an observation; assistant prose containing a tool-result-looking block (`<tool_result`, `<observation`, `[tool_result`, `Tool output:`, `Tool result:`, `<function_results`, `"tool_call_id"`) whose call id was not issued earlier in the session is a fabricated tool result. The loss-mask test that changing a tool token leaves the mask unchanged is `prefs::tests::a_changed_tool_token_does_not_change_the_loss_mask_in_the_compiled_view`.
+
+Cannot catch: whether either completion is any good beyond what the check and the word lists see, reviewer quality, label noise that agrees with a cue the declared features do not include, and fabricated results phrased unlike the marker list.
+
+## Tests
+
+Each audit has a passing and a failing fixture (`cargo test --lib audit:: compiler:: prefs::`): 73 tests in `compiler` (24), `audit` (36) and `prefs` (13). They build a compiled corpus from `compiler::views::fixtures`, mutate it, and assert the counts that change.
+
+## What was not run
+
+* The full crate was built and tested only in a private copy with the git dependencies replaced by a reduced crate that holds `minhash`, `shard`, `tokshard` and the new modules (the private git dependencies were not available to build the whole tree). The `main.rs` subcommands were compiled in an equally reduced binary and exercised end to end on a small hand-made dataset; the merged `main.rs` against the real `lib.rs` dependencies was not compiled here. CI has not run.
+* Nothing was run on a real corpus; the smoke dataset is 18 hand-written records.
+* `replay` was run only on `grep`/`test`/`sleep`/`exit` commands written for the tests, never on commands from untrusted data.
+* No learned tokenizer, no judge model, no human reviewers were involved; the judge and reviewer paths were exercised on synthetic rows.
+* The promotion controller (`webtrainer-harness/docs/PROMOTION.md`) has a `lineage` gate that reads the four names in `lineage.json`, but no gate kind reads these audit reports yet, so nothing consumes `all_passed` today. The reports carry `all_passed`, `audit_version` and `input_hashes` as specified; wiring a gate to them is not done.

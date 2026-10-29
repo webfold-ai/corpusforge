@@ -13,6 +13,9 @@
 //! corpusforge neardup-reduce <prefix> --world-size W              stage 2: writes PREFIX.remove for `corpus --remove-list`
 //! corpusforge tokenize <in> <outdir> --shard-tokens N             byte-level .bin shards + index + manifest.json, verified
 //! corpusforge adapt   <in> <out> --kind K --name N [opts] Auto trace JSONL → witness rows
+//! corpusforge compile <records.jsonl> <outdir> [--seal]           canonical records → six views + manifest.json
+//! corpusforge audit   <name> <outdir> [opts]                      gate 1: golden, tokenize, provenance, family-split, leakage, replay, truncation, synthetic, all
+//! corpusforge prefs-audit <outdir> [opts]                         gate 6: SFT and preference data quality
 //! corpusforge aibom   [-o out]          → AI-BOM / SBOM generator
 //! corpusforge pipeline <src> <out>      extract → scan → redact → corpus → aibom, end to end
 //! ```
@@ -176,8 +179,155 @@ enum Cmd {
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
+    /// Compile canonical artifact records (JSONL) into six derived views that share lineage and one split per family,
+    /// plus manifest.json (its data_manifest_hash is what a checkpoint lineage entry records). See docs/COMPILER.md.
+    Compile {
+        /// Records file (canonical records; with --seal, loose objects with artifact_type and content).
+        input: PathBuf,
+        /// Output directory: records.jsonl, views/*.jsonl, manifest.json.
+        out: PathBuf,
+        /// Split seed.
+        #[arg(long, default_value = "corpusforge-split-v1")]
+        seed: String,
+        /// TRAIN:VALIDATION:TEST integer weights.
+        #[arg(long, default_value = "90:5:5")]
+        ratios: String,
+        /// Input is loose JSONL: fill defaults, record an ingest step, compute ids (parents may be `#N` line indices).
+        #[arg(long)]
+        seal: bool,
+        /// Commit of the code that produced the data, recorded in the manifest.
+        #[arg(long, default_value = "")]
+        commit: String,
+    },
+    /// Gate 1 data-quality audits over a compiled directory: prints PASS/FAIL and writes a JSON report; exit 2 on FAIL.
+    Audit {
+        #[command(subcommand)]
+        which: AuditCmd,
+    },
+    /// Gate 6: SFT and preference data quality over a compiled directory; prints PASS/FAIL, writes audit-prefs.json; exit 2 on FAIL.
+    PrefsAudit {
+        dir: PathBuf,
+        /// Report path (default DIR/audit-prefs.json).
+        #[arg(long)]
+        report: Option<PathBuf>,
+        /// Largest allowed absolute label/feature correlation.
+        #[arg(long, default_value_t = 0.30)]
+        threshold: f64,
+        /// Fewer pairs than this is inconclusive, which fails.
+        #[arg(long, default_value_t = 30)]
+        min_pairs: usize,
+        /// Re-run attached executable checks (they execute shell from the data).
+        #[arg(long)]
+        allow_exec: bool,
+        #[arg(long, default_value_t = 60)]
+        timeout: u64,
+        /// Accept pairs labelled by a judge model alone.
+        #[arg(long)]
+        allow_judge_only: bool,
+        #[arg(long, default_value_t = 0.70)]
+        min_agreement: f64,
+        #[arg(long, default_value_t = 0.40)]
+        min_kappa: f64,
+        #[arg(long, default_value_t = 0.10)]
+        max_tradeoff: f64,
+    },
     /// extract → scan → redact → corpus → aibom, end to end.
     Pipeline { source: String, out: String },
+}
+
+/// Options shared by every `audit` subcommand (each uses the ones it needs).
+#[derive(clap::Args)]
+struct AuditArgs {
+    /// Compiled directory (from `compile`). Optional only for `golden`, which then runs its fixtures alone.
+    dir: Option<PathBuf>,
+    /// Report path (default DIR/audit-NAME.json).
+    #[arg(long)]
+    report: Option<PathBuf>,
+    /// replay: claims re-run (0 = all).
+    #[arg(long, default_value_t = 50)]
+    sample: usize,
+    /// replay: sampling seed.
+    #[arg(long, default_value = "corpusforge-audit-v1")]
+    seed: String,
+    /// replay: permit running recorded verifier commands (they execute shell from the data).
+    #[arg(long)]
+    allow_exec: bool,
+    /// replay: seconds per command.
+    #[arg(long, default_value_t = 60)]
+    timeout: u64,
+    /// replay: verified claims without a command that are tolerated.
+    #[arg(long, default_value_t = 0)]
+    max_unreplayable: usize,
+    /// family-split: estimated Jaccard at or above which a cross-split pair fails.
+    #[arg(long, default_value_t = 0.8)]
+    min_similarity: f64,
+    /// leakage: word n-gram size.
+    #[arg(long, default_value_t = 8)]
+    ngram: usize,
+    /// leakage: containment fraction at or above which a solution counts as leaked.
+    #[arg(long, default_value_t = 0.8)]
+    containment: f64,
+    /// synthetic: benchmark item hash list (`name<TAB>sha256` per line).
+    #[arg(long)]
+    benchmarks: Option<PathBuf>,
+    /// golden: directory of NAME.in / NAME.golden pairs added to the built-in fixtures.
+    #[arg(long)]
+    fixtures: Option<PathBuf>,
+}
+
+#[derive(Subcommand)]
+enum AuditCmd {
+    /// Cleaning does not corrupt syntax (fixture round trip).
+    Golden(AuditArgs),
+    /// bytes -> tokens -> bytes, Unicode, special-token ambiguity.
+    Tokenize(AuditArgs),
+    /// Every training example has a resolvable source and a consistent transformation history.
+    Provenance(AuditArgs),
+    /// No near-duplicate or family across train/validation/test.
+    FamilySplit(AuditArgs),
+    /// A task input holds neither its own final answer nor a later artifact of the session.
+    Leakage(AuditArgs),
+    /// Re-run recorded verification for a sample; no command means unreplayable.
+    Replay(AuditArgs),
+    /// Examples cut mid-tool-call, without a final answer, or with unbalanced delimiters.
+    Truncation(AuditArgs),
+    /// Teacher-generated examples name the teacher and are checked against benchmark hashes.
+    Synthetic(AuditArgs),
+    /// Run all of the above; writes one report per audit and audit-all.json.
+    All(AuditArgs),
+}
+
+fn run_audit_cmd(which: AuditCmd) -> Result<bool> {
+    let (name, a) = match which {
+        AuditCmd::Golden(a) => ("golden", a),
+        AuditCmd::Tokenize(a) => ("tokenize", a),
+        AuditCmd::Provenance(a) => ("provenance", a),
+        AuditCmd::FamilySplit(a) => ("family-split", a),
+        AuditCmd::Leakage(a) => ("leakage", a),
+        AuditCmd::Replay(a) => ("replay", a),
+        AuditCmd::Truncation(a) => ("truncation", a),
+        AuditCmd::Synthetic(a) => ("synthetic", a),
+        AuditCmd::All(a) => ("all", a),
+    };
+    let cfg = corpusforge::audit::Config {
+        sample: a.sample,
+        seed: a.seed,
+        allow_exec: a.allow_exec,
+        timeout_secs: a.timeout,
+        max_unreplayable: a.max_unreplayable,
+        min_similarity: a.min_similarity,
+        ngram: a.ngram,
+        containment: a.containment,
+        benchmarks: a.benchmarks,
+        fixtures: a.fixtures,
+    };
+    let dir = match (&a.dir, name) {
+        (Some(d), _) => d.clone(),
+        (None, "golden") => PathBuf::from("."),
+        (None, _) => return Err(format!("audit {name} needs a compiled directory")),
+    };
+    // true means "found a problem": the shared exit-2 CI gate
+    corpusforge::audit::run_named(name, &dir, a.report.as_deref(), &cfg).map(|passed| !passed)
 }
 
 fn run_scan(path: &std::path::Path, quiet: bool, max_bytes: usize) -> Result<bool> {
@@ -558,6 +708,47 @@ fn main() -> ExitCode {
                 a.push(p.display().to_string());
             }
             orchestrate("aibom", "python3", &a).map(|()| false)
+        }
+        Cmd::Compile {
+            input,
+            out,
+            seed,
+            ratios,
+            seal,
+            commit,
+        } => {
+            let opts = corpusforge::compiler::build::CompileOptions {
+                split: corpusforge::compiler::split::SplitConfig::parse_weights(&seed, &ratios)?,
+                seal,
+                commit,
+            };
+            corpusforge::compiler::build::run(&input, &out, &opts).map(|()| false)
+        }
+        Cmd::Audit { which } => run_audit_cmd(which),
+        Cmd::PrefsAudit {
+            dir,
+            report,
+            threshold,
+            min_pairs,
+            allow_exec,
+            timeout,
+            allow_judge_only,
+            min_agreement,
+            min_kappa,
+            max_tradeoff,
+        } => {
+            let cfg = corpusforge::prefs::PrefsConfig {
+                threshold,
+                min_pairs,
+                allow_exec,
+                timeout_secs: timeout,
+                allow_judge_only,
+                min_agreement,
+                min_kappa,
+                max_tradeoff,
+                ..corpusforge::prefs::PrefsConfig::default()
+            };
+            corpusforge::prefs::run(&dir, report.as_deref(), &cfg).map(|passed| !passed)
         }
         Cmd::Pipeline { source, out } => run_pipeline(&source, &out).map(|()| false),
     })();

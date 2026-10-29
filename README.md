@@ -24,6 +24,10 @@ corpusforge tokenize <in> <outdir> [--shard-tokens N]           byte-level token
 corpusforge tokenize-verify <outdir>                            re-verify a shard directory
 corpusforge adapt   <trace-dir-or-file> <out.jsonl> --kind K --name N [--input-field F]
                                       Auto trace JSONL → redacted witness rows
+corpusforge compile <records.jsonl> <outdir> [--ratios 90:5:5] [--seal]   canonical records → six views + manifest + lineage
+corpusforge audit   <golden|tokenize|provenance|family-split|leakage|replay|truncation|synthetic|all> <outdir>
+                                      gate 1: lineage, provenance, split and leakage audits (PASS/FAIL, JSON report, exit 2)
+corpusforge prefs-audit <outdir>      gate 6: SFT and preference data quality
 corpusforge aibom   [-o out]          → AI-BOM / SBOM generator
 corpusforge pipeline <src> <out>      extract → scan → redact → corpus → AIBOM, end to end
 ```
@@ -127,3 +131,25 @@ verifying reader, and `corpusforge tokenize-verify OUTDIR` re-checks a directory
 before returning content, so a flipped byte is an error, as is a wrong token count, a bad index, a path outside the directory,
 or totals that disagree. The tests cover the round trip, flipped bytes in `.bin` and `.idx`, truncation, tampered manifests and
 the `u32` path.
+
+## Data compiler and data-quality gates
+
+`corpusforge compile` reads canonical artifact records (content-hash ids, source/repository/revision, a recorded licence string, family
+labels, session/task/timestamp, parent artifacts, toolchain digest, verification status with the pinned verifier, transformation history)
+and writes six views that all carry the lineage and one split per family: raw LM text, linked spec/implementation/proof records,
+observation-masked trajectories, instruction/completion, preference pairs, and executable task descriptions. Splits are a function of
+the duplicate/project family, so every descendant of an artifact lands in its root's split; failed proofs and compiler errors are kept as
+`repair data` with their outcome. The output directory also holds `manifest.json` and `lineage.json` (data manifest hash, tokenizer hash,
+commit, toolchain digest). See [docs/COMPILER.md](docs/COMPILER.md).
+
+`corpusforge audit NAME DIR` runs one of eight gate-1 audits (golden-record cleaning, tokenisation round trip, provenance completeness,
+duplicate-family split, temporal/task leakage, verification replay, truncation, synthetic-data lineage) and `corpusforge prefs-audit DIR`
+is gate 6 (preference-pair and SFT quality). Each prints PASS or FAIL with counts and examples, writes a JSON report with `all_passed`,
+`audit_version` and input hashes, fails closed, and exits 2 on FAIL. Replay and executable-check reruns execute shell from the data and
+need `--allow-exec`. What each audit catches, what it cannot, and what was not run is in [docs/AUDITS.md](docs/AUDITS.md).
+
+```sh
+corpusforge compile records.jsonl out/ --commit "$(git rev-parse HEAD)"
+corpusforge audit all out/ --allow-exec --benchmarks benchmark-hashes.tsv
+corpusforge prefs-audit out/ --allow-exec
+```
