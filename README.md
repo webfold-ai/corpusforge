@@ -22,6 +22,8 @@ corpusforge neardup-keys <in> <prefix> --rank R --world-size W   sharded near-du
 corpusforge neardup-reduce <prefix> --world-size W              sharded near-dup, stage 2 (writes PREFIX.remove)
 corpusforge tokenize <in> <outdir> [--shard-tokens N]           byte-level token shards + manifest (verified)
 corpusforge tokenize-verify <outdir>                            re-verify a shard directory
+corpusforge slice   <inspect|extract|build|fixed|neardup|divergence> [flags]   (build with --features slice)
+                                      parquet text → nested train rungs + held-out file + manifest, leak-checked
 corpusforge adapt   <trace-dir-or-file> <out.jsonl> --kind K --name N [--input-field F]
                                       Auto trace JSONL → redacted witness rows
 corpusforge compile <records.jsonl> <outdir> [--ratios 90:5:5] [--seal]   canonical records → six views + manifest + lineage
@@ -100,6 +102,43 @@ files, and that the union of the ranks' `--remove-list` outputs equals the singl
 one process holding a table entry per distinct bucket and a union-find over all chunks, so its memory grows with chunks x bands;
 only stage 1 and the final pass parallelize. Candidate probability for Jaccard similarity `s` is `1 - (1 - s^8)^14`, so the
 result is a probabilistic near-duplicate filter, not an exact one.
+
+### Data ladders: `corpusforge slice` (`src/slice.rs`, `--features slice`)
+
+Builds the inputs of a data-size scaling ladder: for a corpus, train files of exactly N bytes of unique text that are nested
+prefixes of one stream (1 MB, 8 MB, 32 MB, 128 MB, or whatever fits), one fixed held-out file, a `combined.bin` (the largest rung
+followed by the held-out file, which is the layout `fold_scale --bytes N --held-bytes H` wants: it trains on the first N bytes of a
+file and scores the last H bytes of the same file), `docs.tsv` and a `manifest.json` (byte counts and SHA-256 of every file,
+source dataset id and revision, shard file names and SHA-256, document counts, per-label counts, licence string).
+
+```sh
+corpusforge slice inspect SHARD.parquet                       # schema, rows, row groups, codecs
+corpusforge slice extract --parquet SHARD.parquet --out S.docs [--text-col text] [--group-col repo_name] \
+        [--filter-col license --filter-in mit,apache-2.0 --label-from-filter] [--and-col language --and-eq Rust] \
+        [--take N | --take-bytes B] [--probe-docs M --probe-out P.docs] [--label L] [--max-doc-bytes B]
+corpusforge slice build --store S.docs[,T.docs] --out-dir DIR --name NAME [--held-bytes 4000000] \
+        [--rungs 1000000,8000000,32000000,128000000] [--neardup] [--unit repository] [--source-id ID --source-rev SHA --licence STR]
+corpusforge slice fixed --data FILE (--held-bytes H | --train-end OFFSET) --out-dir DIR --name NAME   # a split that already exists
+corpusforge slice neardup --train FILE --held FILE [--chunk-bytes 8192] [--rungs N,M]
+corpusforge slice divergence --store A.docs,B.docs            # byte-bigram Jensen-Shannon between labels (clusters)
+```
+
+* A document's identity is the first 128 bits of the SHA-256 of its text. `extract` drops exact duplicates; `--take`/`--take-bytes`
+  keep the lowest keys, a uniform random sample that depends on content only. The parquet shard can be deleted afterwards:
+  `S.docs.src` records its name, size and SHA-256.
+* The split is at group level: a document by default, a repository with `--group-col repo_name`. Groups are ordered by
+  `splitmix64(group)`; the first groups fill the held-out file (a group bigger than 20% of it, `--max-group-frac`, is never held
+  out, it stays in the train pool), the rest feed the train stream. Exact duplicates across groups collapse to one copy before the
+  split. `build` re-checks that no group and no key is on both sides and writes the counts into the manifest.
+* Rungs cut the train stream at exact byte counts, so the last document of a rung can be truncated; documents are joined by two
+  newlines. The output does not depend on the order of the input stores (tested).
+* `--neardup` (and `neardup`, `fixed`) run corpusforge's own MinHash (`src/minhash.rs`) between the held-out units and the train
+  units of each rung and report, per rung, how many held-out units share an LSH band with a train unit and how many have an
+  estimated Jaccard of at least 0.5, 0.8, 0.95. Near duplicates are reported, not removed. `fixed`/`neardup` cut files into
+  newline-ended chunks of at least 8192 bytes (document boundaries of a plain byte file are unknown).
+* The parquet crate is an optional dependency (`slice` feature), so the default build does not pull it. The module has unit
+  tests (`cargo test --features slice slice::`); they were run through a standalone driver, because the full crate does not
+  build on the box this was written on (webfold dependency).
 
 ### Quality filters (`src/quality.rs`)
 
