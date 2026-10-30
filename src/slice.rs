@@ -525,6 +525,9 @@ fn neardup(
     let nr = rungs.len();
     // per rung: [candidate, >=0.5, >=0.8, >=0.95]
     let mut cnt = vec![[0u64; 4]; nr];
+    // held-out bytes in units with a band candidate / with est. Jaccard >= 0.8
+    let mut hb = vec![[0u64; 2]; nr];
+    let held_total: u64 = held.iter().map(|h| h.len() as u64).sum();
     let mut capped = 0u64;
     let mut ident = vec![0u64; nr];
     for h in held {
@@ -560,11 +563,13 @@ fn neardup(
             }
             if let Some(b) = best {
                 cnt[ri][0] += 1;
+                hb[ri][0] += h.len() as u64;
                 if b >= 0.5 {
                     cnt[ri][1] += 1;
                 }
                 if b >= 0.8 {
                     cnt[ri][2] += 1;
+                    hb[ri][1] += h.len() as u64;
                 }
                 if b >= 0.95 {
                     cnt[ri][3] += 1;
@@ -579,13 +584,13 @@ fn neardup(
     for (ri, &r) in rungs.iter().enumerate() {
         let n_train = train.iter().filter(|x| x.0 < r).count();
         per.push(format!(
-            "{{\"rung\":{r},\"train_units\":{n_train},\"held_with_band_candidate\":{},\"held_est_jaccard_ge_0.5\":{},\"held_est_jaccard_ge_0.8\":{},\"held_est_jaccard_ge_0.95\":{},\"held_identical_signature\":{}}}",
-            cnt[ri][0], cnt[ri][1], cnt[ri][2], cnt[ri][3], ident[ri]
+            "{{\"rung\":{r},\"train_units\":{n_train},\"held_with_band_candidate\":{},\"held_est_jaccard_ge_0.5\":{},\"held_est_jaccard_ge_0.8\":{},\"held_est_jaccard_ge_0.95\":{},\"held_identical_signature\":{},\"held_bytes_with_candidate\":{},\"held_bytes_est_jaccard_ge_0.8\":{}}}",
+            cnt[ri][0], cnt[ri][1], cnt[ri][2], cnt[ri][3], ident[ri], hb[ri][0], hb[ri][1]
         ));
     }
     NdReport {
         json: format!(
-            "{{\"method\":\"corpusforge::minhash signatures (word {}-shingles, {} bands x {} rows); a held-out unit is a candidate when it shares any LSH band with a train unit; est_jaccard is the fraction of equal signature slots of the best candidate\",\"held_units\":{},\"train_units_total\":{},\"candidate_lists_capped_at_512\":{capped},\"per_rung\":[{}]}}",
+            "{{\"method\":\"corpusforge::minhash signatures (word {}-shingles, {} bands x {} rows); a held-out unit is a candidate when it shares any LSH band with a train unit; est_jaccard is the fraction of equal signature slots of the best candidate\",\"held_units\":{},\"held_bytes\":{held_total},\"train_units_total\":{},\"candidate_lists_capped_at_512\":{capped},\"per_rung\":[{}]}}",
             p.shingle,
             p.bands,
             p.rows,
@@ -647,7 +652,18 @@ struct FileRec {
     sha: String,
 }
 
+/// `--manifest-only`: recompute everything (hashes included) but do not rewrite the `.bin` files, so a running reader of
+/// them is undisturbed and the manifest can be checked against the files already on disk.
+static MANIFEST_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn put_file(dir: &Path, name: &str, data: &[u8]) -> R<FileRec> {
+    if MANIFEST_ONLY.load(std::sync::atomic::Ordering::Relaxed) && name.ends_with(".bin") {
+        return Ok(FileRec {
+            name: name.to_string(),
+            bytes: data.len() as u64,
+            sha: sha_hex(data),
+        });
+    }
     io(fs::write(dir.join(name), data), &format!("write {name}"))?;
     Ok(FileRec {
         name: name.to_string(),
@@ -1074,6 +1090,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
         "usage: corpusforge slice <inspect|extract|build|fixed|neardup|divergence> [flags]",
     )?;
     let a = Args(rest.to_vec());
+    MANIFEST_ONLY.store(
+        a.has("--manifest-only"),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     match cmd.as_str() {
         "inspect" => cmd_inspect(&a),
         "extract" => cmd_extract(&a),
