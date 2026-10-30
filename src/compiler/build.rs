@@ -26,6 +26,9 @@ pub struct CompileOptions {
     pub seal: bool,
     /// Commit of the code that produced this data, recorded verbatim (empty if unknown).
     pub commit: String,
+    /// Resolved sources (`corpusforge resolve`, `--sources`): loose records that name one get its pinned source, revision and
+    /// licence and a `corpusforge-resolve` history step. Needs `seal`.
+    pub sources: Vec<crate::catalog::DatasetRecord>,
 }
 
 impl Default for CompileOptions {
@@ -34,6 +37,7 @@ impl Default for CompileOptions {
             split: SplitConfig::default(),
             seal: false,
             commit: String::new(),
+            sources: Vec::new(),
         }
     }
 }
@@ -58,6 +62,15 @@ fn opt_str(j: &Json, k: &str) -> Result<Option<String>> {
 /// are artifact ids or `#N`, the 0-based index of an earlier line. The raw hash is the hash of the content as given and
 /// the history gets one ingest step, which is a true statement about what this tool did.
 pub fn seal_loose(text: &str, version: &str) -> Result<Vec<Artifact>> {
+    seal_loose_with(text, version, &[])
+}
+
+/// [`seal_loose`] that also ties records naming a resolved source to its pinned revision and licence (before the id is computed).
+pub fn seal_loose_with(
+    text: &str,
+    version: &str,
+    sources: &[crate::catalog::DatasetRecord],
+) -> Result<Vec<Artifact>> {
     let mut out: Vec<Artifact> = Vec::new();
     for (n, line) in text.lines().enumerate() {
         if line.trim().is_empty() {
@@ -153,6 +166,7 @@ pub fn seal_loose(text: &str, version: &str) -> Result<Vec<Artifact>> {
             before: h.clone(),
             after: h,
         });
+        crate::catalog::apply::apply_one(&mut a, sources).map_err(ctx)?;
         a.seal();
         out.push(a);
     }
@@ -172,11 +186,23 @@ fn count_by_split(recs: &[Artifact]) -> Json {
 
 /// Records text in, compiled data out. Records are checked (ids match content, unique, known types) and given splits.
 pub fn compile(input: &str, opts: &CompileOptions) -> Result<Compiled> {
+    if !opts.sources.is_empty() && !opts.seal {
+        return Err("--sources fills loose records: use it with --seal".into());
+    }
     let mut records = if opts.seal {
-        seal_loose(input, env!("CARGO_PKG_VERSION"))?
+        seal_loose_with(input, env!("CARGO_PKG_VERSION"), &opts.sources)?
     } else {
         read_records(input)?
     };
+    if !opts.sources.is_empty()
+        && !records.iter().any(|r| {
+            r.transformation_history
+                .iter()
+                .any(|s| s.tool == crate::catalog::apply::RESOLVE_TOOL)
+        })
+    {
+        return Err("--sources given but no record names a resolved source (set `repository` to e.g. hf:owner/name)".into());
+    }
     for r in &records {
         if !r.id_ok() {
             return Err(format!(
@@ -257,6 +283,15 @@ pub fn compile(input: &str, opts: &CompileOptions) -> Result<Compiled> {
         .with("toolchain_digests", Json::strs(&toolchains))
         .with("views", vj)
         .with("skipped", skipped);
+    // Only when sources were given, so manifests of runs without them keep their hash.
+    let manifest = if opts.sources.is_empty() {
+        manifest
+    } else {
+        manifest.with(
+            "sources",
+            crate::catalog::apply::manifest_sources(&opts.sources),
+        )
+    };
     let data_manifest_hash = sha256_hex(manifest.canonical().as_bytes());
     let manifest = manifest.with("data_manifest_hash", Json::s(&data_manifest_hash));
     Ok(Compiled {

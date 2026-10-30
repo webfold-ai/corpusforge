@@ -694,14 +694,20 @@ fn json_files(fs_: &[FileRec]) -> String {
 /// Source metadata given on the command line, shared by `build` and `fixed`.
 fn source_json(a: &Args) -> String {
     let g = |n: &str| json_str(a.get(n).unwrap_or(""));
-    format!(
-        "{{\"dataset\":{},\"revision\":{},\"licence\":{},\"gated\":{},\"note\":{}}}",
+    let mut s = format!(
+        "{{\"dataset\":{},\"revision\":{},\"licence\":{},\"gated\":{},\"note\":{}",
         g("--source-id"),
         g("--source-rev"),
         g("--licence"),
         a.get("--gated").unwrap_or("false"),
         g("--note")
-    )
+    );
+    // Present only when the source block came from a resolved sources.json (`--sources`), so older manifests are unchanged.
+    if let Some(h) = a.get("--catalog-hash") {
+        s.push_str(&format!(",\"catalog_content_hash\":{}", json_str(h)));
+    }
+    s.push('}');
+    s
 }
 
 fn labels_json(items: &[(u32, u64, u64)]) -> String {
@@ -1086,6 +1092,8 @@ fn cmd_divergence(a: &Args) -> R<()> {
 
 /// Entry point for `corpusforge slice <cmd> [flags]`.
 pub fn run(args: &[String]) -> Result<(), String> {
+    // `--sources FILE --source-id ID` fills the source block from the pinned entry (src/catalog/apply.rs).
+    let args = &crate::catalog::apply::expand_slice_args(args)?;
     let (cmd, rest) = args.split_first().ok_or(
         "usage: corpusforge slice <inspect|extract|build|fixed|neardup|divergence> [flags]",
     )?;

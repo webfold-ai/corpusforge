@@ -19,6 +19,11 @@
 //! corpusforge prefs-audit <outdir> [opts]                         gate 6: SFT and preference data quality
 //! corpusforge aibom   [-o out]          → AI-BOM / SBOM generator
 //! corpusforge pipeline <src> <out>      extract → scan → redact → corpus → aibom, end to end
+//! corpusforge search QUERY [--source hf|kaggle|nvidia|pirateface|schemaorg|all] [--kind dataset|model] [--limit N] [--json]   catalog search (docs/CATALOG.md)
+//! corpusforge show ID [--json]          one catalog record
+//! corpusforge resolve ID [--revision SHA] --out sources.json   pin a Hugging Face dataset to a commit with file sha256s
+//! corpusforge fetch ID --file PATH --out FILE                  verified, resumable Hugging Face file download
+//! corpusforge open-url QUERY            Google Dataset Search URL for a human (no API exists; never scraped)
 //! ```
 
 use std::path::PathBuf;
@@ -199,6 +204,10 @@ enum Cmd {
         /// Commit of the code that produced the data, recorded in the manifest.
         #[arg(long, default_value = "")]
         commit: String,
+        /// Resolved sources (from `corpusforge resolve`): loose records (--seal) whose `repository` names one get its pinned
+        /// source, revision and licence plus a `corpusforge-resolve` history step; the manifest lists the sources.
+        #[arg(long)]
+        sources: Option<PathBuf>,
     },
     /// Gate 1 data-quality audits over a compiled directory: prints PASS/FAIL and writes a JSON report; exit 2 on FAIL.
     Audit {
@@ -234,6 +243,36 @@ enum Cmd {
     },
     /// extract → scan → redact → corpus → aibom, end to end.
     Pipeline { source: String, out: String },
+    /// Search dataset and model catalogs (Hugging Face, Kaggle, NVIDIA, pirateface.co, schema.org JSON-LD); see `search --help`.
+    #[command(disable_help_flag = true)]
+    Search {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Show one catalog record by id (hf:owner/name, kaggle:owner/slug, ngc:org/team/name, pirateface:owner/name).
+    #[command(disable_help_flag = true)]
+    Show {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Pin a Hugging Face dataset or model to a commit with every file's size and sha256, into sources.json (read by compile, slice and audit with --sources).
+    #[command(disable_help_flag = true)]
+    Resolve {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Download one Hugging Face file, resumable, verified against the hub's LFS sha256; refuses gated repos without HF_TOKEN.
+    #[command(disable_help_flag = true)]
+    Fetch {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Print the Google Dataset Search URL for a query, for a human to open. Google Dataset Search has no API and is never scraped.
+    #[command(disable_help_flag = true)]
+    OpenUrl {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 
 /// Options shared by every `audit` subcommand (each uses the ones it needs).
@@ -274,6 +313,10 @@ struct AuditArgs {
     /// golden: directory of NAME.in / NAME.golden pairs added to the built-in fixtures.
     #[arg(long)]
     fixtures: Option<PathBuf>,
+    /// Resolved sources (from `corpusforge resolve`): also check that records naming one carry its pinned revision and licence,
+    /// and that no `hf:` repository is missing from the file. Writes DIR/audit-sources.json.
+    #[arg(long)]
+    sources: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -310,6 +353,7 @@ fn run_audit_cmd(which: AuditCmd) -> Result<bool> {
         AuditCmd::Synthetic(a) => ("synthetic", a),
         AuditCmd::All(a) => ("all", a),
     };
+    let sources_file = a.sources.clone();
     let cfg = corpusforge::audit::Config {
         sample: a.sample,
         seed: a.seed,
@@ -328,7 +372,40 @@ fn run_audit_cmd(which: AuditCmd) -> Result<bool> {
         (None, _) => return Err(format!("audit {name} needs a compiled directory")),
     };
     // true means "found a problem": the shared exit-2 CI gate
-    corpusforge::audit::run_named(name, &dir, a.report.as_deref(), &cfg).map(|passed| !passed)
+    let problem = corpusforge::audit::run_named(name, &dir, a.report.as_deref(), &cfg)
+        .map(|passed| !passed)?;
+    match sources_file {
+        Some(p) => run_sources_audit(&dir, &p).map(|bad| bad || problem),
+        None => Ok(problem),
+    }
+}
+
+/// `audit --sources`: records that name a resolved dataset agree with its pin; true means a problem was found.
+fn run_sources_audit(dir: &std::path::Path, sources: &std::path::Path) -> Result<bool> {
+    let pins = corpusforge::catalog::resolve::read_sources(sources)?;
+    let input = corpusforge::audit::Input::load(dir)?;
+    let c = corpusforge::catalog::apply::check_records(&input.records, &pins);
+    let mut r = corpusforge::audit::Report::new("sources");
+    r.count("records_checked", c.checked);
+    r.count("records_naming_a_resolved_source", c.matched);
+    r.count("problems", c.problems.len());
+    for p in c.problems.iter().take(10) {
+        r.example(p.clone());
+    }
+    if c.matched == 0 {
+        r.fail("no record names a source in --sources");
+    }
+    if !c.problems.is_empty() {
+        r.fail("records disagree with the pinned sources");
+    }
+    r.note("checks revision and licence strings against sources.json; nothing was fetched");
+    r.print();
+    std::fs::write(
+        dir.join("audit-sources.json"),
+        format!("{}\n", r.to_json().canonical()),
+    )
+    .context("write audit-sources.json")?;
+    Ok(c.matched == 0 || !c.problems.is_empty())
 }
 
 fn run_scan(path: &std::path::Path, quiet: bool, max_bytes: usize) -> Result<bool> {
@@ -736,11 +813,16 @@ fn main() -> ExitCode {
             ratios,
             seal,
             commit,
+            sources,
         } => {
             let opts = corpusforge::compiler::build::CompileOptions {
                 split: corpusforge::compiler::split::SplitConfig::parse_weights(&seed, &ratios)?,
                 seal,
                 commit,
+                sources: match sources {
+                    Some(p) => corpusforge::catalog::resolve::read_sources(&p)?,
+                    None => Vec::new(),
+                },
             };
             corpusforge::compiler::build::run(&input, &out, &opts).map(|()| false)
         }
@@ -771,6 +853,11 @@ fn main() -> ExitCode {
             corpusforge::prefs::run(&dir, report.as_deref(), &cfg).map(|passed| !passed)
         }
         Cmd::Pipeline { source, out } => run_pipeline(&source, &out).map(|()| false),
+        Cmd::Search { args } => corpusforge::catalog::cli::run("search", &args).map(|()| false),
+        Cmd::Show { args } => corpusforge::catalog::cli::run("show", &args).map(|()| false),
+        Cmd::Resolve { args } => corpusforge::catalog::cli::run("resolve", &args).map(|()| false),
+        Cmd::Fetch { args } => corpusforge::catalog::cli::run("fetch", &args).map(|()| false),
+        Cmd::OpenUrl { args } => corpusforge::catalog::cli::run("open-url", &args).map(|()| false),
     })();
     match res {
         Ok(found_secrets) => {
