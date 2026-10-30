@@ -14,8 +14,11 @@ use std::path::{Path, PathBuf};
 
 use pii_core::{merge_spans, Engine, IdentityList, PassConfig};
 
+pub mod audit;
+pub mod compiler;
 pub mod coreset;
 pub mod minhash;
+pub mod prefs;
 pub mod quality;
 pub mod shard;
 #[cfg(feature = "slice")]
