@@ -722,7 +722,10 @@ mod tests {
         assert_eq!(a.content_hash(), b.content_hash());
         assert_ne!(a.canonical(), b.canonical());
         // pinned: a change to the schema or the canonical form shows up here
-        assert_eq!(a.content_hash(), sample().content_hash());
+        assert_eq!(
+            a.content_hash(),
+            "e502c09b60172a8ce3b518d400419d4177d1d8712b3870596aafc14ba2ddd6df"
+        );
         assert_eq!(a.content_hash().len(), 64);
         let mut c = sample();
         c.size_bytes = Some(13);
