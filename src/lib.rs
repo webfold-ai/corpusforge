@@ -14,10 +14,16 @@ use std::path::{Path, PathBuf};
 
 use pii_core::{merge_spans, Engine, IdentityList, PassConfig};
 
+pub mod audit;
+pub mod catalog;
+pub mod compiler;
 pub mod coreset;
 pub mod minhash;
+pub mod prefs;
 pub mod quality;
 pub mod shard;
+#[cfg(feature = "slice")]
+pub mod slice;
 pub mod tokshard;
 
 /// A plain `String` error — no `anyhow`. See `feedback_no_generic_rust_deps` in the assistant's

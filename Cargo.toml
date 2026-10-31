@@ -56,3 +56,10 @@ pii-core = { path = "../pii-svc/crates/pii-core" }
 # CLI parsing — stdlib handles the rest (String-error Context trait + recursive
 # std::fs::read_dir walk; no anyhow, no serde_json, no walkdir).
 clap = { version = "4", features = ["derive"] }
+
+# `corpusforge slice` (src/slice.rs): parquet text columns -> reproducible nested train/held-out byte slices with manifests.
+# Optional so the default build does not pull the parquet crate; build with `--features slice`.
+parquet = { version = "60.1.0", optional = true, default-features = false, features = ["snap", "zstd", "flate2-rust_backend", "lz4", "brotli"] }
+
+[features]
+slice = ["dep:parquet"]
