@@ -260,7 +260,7 @@ pub fn encode_records(recs: &[BandRecord]) -> Vec<u8> {
 }
 
 pub fn decode_records(bytes: &[u8]) -> Result<Vec<BandRecord>, String> {
-    if bytes.len() % RECORD_BYTES != 0 {
+    if !bytes.len().is_multiple_of(RECORD_BYTES) {
         return Err(format!(
             "key file length {} is not a multiple of {RECORD_BYTES}",
             bytes.len()
@@ -577,8 +577,8 @@ mod tests {
         let rem = near_dup_removals(&chunks, &p);
         assert!(!rem.is_empty() && rem.len() < chunks.len());
         assert!(rem.windows(2).all(|w| w[0] < w[1]));
-        for i in 0..chunks.len() {
-            assert_eq!(rem.contains(&i), reps[i] != i);
+        for (i, &rep) in reps.iter().enumerate() {
+            assert_eq!(rem.contains(&i), rep != i);
         }
     }
 

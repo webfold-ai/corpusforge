@@ -25,8 +25,8 @@ pub fn farthest_point(n: usize, keep: usize, dist: impl Fn(usize, usize) -> f64)
     while selected.len() < keep {
         let mut best_idx = None;
         let mut best_dist = -1.0f64;
-        for i in 0..n {
-            if in_selected[i] {
+        for (i, &taken) in in_selected.iter().enumerate() {
+            if taken {
                 continue;
             }
             if min_dist[i] > best_dist {
@@ -62,8 +62,8 @@ pub fn farthest_point_oracle(
     while selected.len() < keep {
         let mut best_idx = None;
         let mut best_dist = -1.0f64;
-        for i in 0..n {
-            if in_selected[i] {
+        for (i, &taken) in in_selected.iter().enumerate() {
+            if taken {
                 continue;
             }
             let min_dist = selected

@@ -115,7 +115,7 @@ pub fn parse_size(s: &str) -> Option<u64> {
         _ => return None,
     };
     let v = num * mult;
-    (v.is_finite() && v >= 0.0 && v < 1.8e19).then_some(v as u64)
+    (v.is_finite() && (0.0..1.8e19).contains(&v)).then_some(v as u64)
 }
 
 fn slug(s: &str) -> String {
@@ -206,15 +206,15 @@ fn dataset_record(n: &Json, page_url: &str) -> Option<DatasetRecord> {
         .with("identifier", ident.as_deref().map_or(Json::Null, Json::s))
         .with(
             "creator",
-            text(n.get("creator")).map_or(Json::Null, |s| Json::Str(s)),
+            text(n.get("creator")).map_or(Json::Null, Json::Str),
         )
         .with(
             "version",
-            text(n.get("version")).map_or(Json::Null, |s| Json::Str(s)),
+            text(n.get("version")).map_or(Json::Null, Json::Str),
         )
         .with(
             "date_published",
-            text(n.get("datePublished")).map_or(Json::Null, |s| Json::Str(s)),
+            text(n.get("datePublished")).map_or(Json::Null, Json::Str),
         );
     let same = texts(n.get("sameAs"));
     ex = ex.with("same_as", Json::strs(&same));
@@ -247,15 +247,18 @@ pub fn stamp(r: &mut DatasetRecord, retrieved_at: &str, status: u16, sha256: &st
     r.provenance.response_sha256 = sha256.to_string();
 }
 
+/// (user-agent tokens, (allow, path pattern) rules)
+type RobotsGroup = (Vec<String>, Vec<(bool, String)>);
+
 /// A parsed robots.txt (RFC 9309 subset: groups, `Allow`/`Disallow`, `*` and `$`, longest match wins, Allow wins a tie).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Robots {
-    groups: Vec<(Vec<String>, Vec<(bool, String)>)>,
+    groups: Vec<RobotsGroup>,
 }
 
 impl Robots {
     pub fn parse(text: &str) -> Robots {
-        let mut groups: Vec<(Vec<String>, Vec<(bool, String)>)> = Vec::new();
+        let mut groups: Vec<RobotsGroup> = Vec::new();
         let mut last_was_agent = false;
         for line in text.lines() {
             let line = line.split('#').next().unwrap_or("").trim();

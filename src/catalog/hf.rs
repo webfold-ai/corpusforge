@@ -244,11 +244,11 @@ impl HuggingFace {
             let e = Json::obj()
                 .with(
                     "license_name",
-                    card_str("license_name").map_or(Json::Null, |s| Json::Str(s)),
+                    card_str("license_name").map_or(Json::Null, Json::Str),
                 )
                 .with(
                     "license_link",
-                    card_str("license_link").map_or(Json::Null, |s| Json::Str(s)),
+                    card_str("license_link").map_or(Json::Null, Json::Str),
                 );
             r.extra = Some(e);
         }

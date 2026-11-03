@@ -243,9 +243,12 @@ impl Http for CurlHttp {
     }
 }
 
+/// (url prefix, status, headers, body)
+type Route = (String, u16, Vec<(String, String)>, String);
+
 /// Recorded responses for tests: a request matches the first route whose URL is a prefix of it. Every request is logged.
 pub struct FixtureHttp {
-    routes: Vec<(String, u16, Vec<(String, String)>, String)>,
+    routes: Vec<Route>,
     pub log: Mutex<Vec<HttpRequest>>,
 }
 

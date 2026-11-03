@@ -4,14 +4,14 @@
 //! Commands (all via `corpusforge slice <cmd> ...`):
 //! * `inspect FILE...`    print a parquet file's schema, row groups, codecs and row count (no data is read).
 //! * `extract`            parquet text column -> a *doc store* (`.docs`): one record per unique document
-//!                        (`key` = first 128 bits of SHA-256 of the text, `group`, `label`, bytes). Exact duplicates are
-//!                        dropped; `--take N` / `--take-bytes B` keep the documents with the lowest keys (a uniform
-//!                        random sample, reproducible from the content alone); `--probe-docs M --probe-out F` writes a
-//!                        second, small store of the M lowest-key documents. A `<store>.src` line records the source
-//!                        shard's file name, size and SHA-256 so the parquet can be deleted after extraction.
+//!   (`key` = first 128 bits of SHA-256 of the text, `group`, `label`, bytes). Exact duplicates are
+//!   dropped; `--take N` / `--take-bytes B` keep the documents with the lowest keys (a uniform
+//!   random sample, reproducible from the content alone); `--probe-docs M --probe-out F` writes a
+//!   second, small store of the M lowest-key documents. A `<store>.src` line records the source
+//!   shard's file name, size and SHA-256 so the parquet can be deleted after extraction.
 //! * `build`              doc stores -> `train_<N>.bin` rungs (nested prefixes of one train byte stream), one fixed
-//!                        `heldout.bin`, `combined.bin` (largest rung followed by the held-out file, the layout
-//!                        `fold_scale` wants), `docs.tsv` and `manifest.json`.
+//!   `heldout.bin`, `combined.bin` (largest rung followed by the held-out file, the layout
+//!   `fold_scale` wants), `docs.tsv` and `manifest.json`.
 //! * `fixed`              the same artifacts for a byte file that already has a split (enwik8, an existing corpus).
 //! * `neardup`            MinHash near-duplicate report between a train and a held-out file cut into chunks.
 //! * `divergence`         byte-bigram Jensen-Shannon matrix between the labels of doc stores (picks dissimilar clusters).
@@ -39,6 +39,8 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 type R<T> = Result<T, String>;
+/// A per-row callback: (text bytes, filter value, group index).
+type RowFn<'a> = dyn FnMut(&[u8], Option<String>, usize) -> R<()> + 'a;
 
 const ORDER_SEED: u64 = 0xA076_1D64_78BD_642F;
 
@@ -266,11 +268,7 @@ struct RowSel {
 
 /// Calls `f(text, group_string, filter_index)` for every row that passes the filter (`filter_index` is the position of
 /// the row's filter value in `--filter-in`, 0 without a filter); returns (rows seen, rows filtered out).
-fn for_rows(
-    path: &str,
-    sel: &RowSel,
-    f: &mut dyn FnMut(&[u8], Option<String>, usize) -> R<()>,
-) -> R<(u64, u64)> {
+fn for_rows(path: &str, sel: &RowSel, f: &mut RowFn<'_>) -> R<(u64, u64)> {
     let rd = open_parquet(path)?;
     let schema = rd.metadata().file_metadata().schema();
     let mut want: Vec<&str> = vec![sel.text_col.as_str()];
@@ -757,10 +755,10 @@ fn cmd_build(a: &Args) -> R<()> {
         }
     }
     let docs_read = docs.len();
-    docs.sort_unstable_by(|x, y| (x.key, x.group).cmp(&(y.key, y.group)));
+    docs.sort_unstable_by_key(|x| (x.key, x.group));
     docs.dedup_by_key(|d| d.key);
     let exact_dups = docs_read - docs.len();
-    docs.sort_unstable_by(|x, y| (order_of(x.group), x.key).cmp(&(order_of(y.group), y.key)));
+    docs.sort_unstable_by_key(|x| (order_of(x.group), x.key));
     // units = runs of equal group: (first doc, one past last, bytes)
     let mut units: Vec<(usize, usize, u64)> = Vec::new();
     let mut i = 0usize;

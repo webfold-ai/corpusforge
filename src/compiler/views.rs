@@ -743,7 +743,7 @@ pub mod fixtures {
             x = x
                 .wrapping_mul(6364136223846793005)
                 .wrapping_add(1442695040888963407);
-            s.push_str(words[(x >> 33) as usize % words.len()]);
+            s.push_str(words[(x >> 33) % words.len()]);
             s.push(' ');
         }
         format!("{s}#{seed}")

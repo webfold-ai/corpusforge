@@ -360,7 +360,7 @@ fn find_top_duplicate(x: &[String]) -> usize {
     }
     let mut best: Option<(&String, usize)> = None;
     for &(e, c) in &entries {
-        if best.map_or(true, |(_, bc)| c > bc) {
+        if best.is_none_or(|(_, bc)| c > bc) {
             best = Some((e, c));
         }
     }

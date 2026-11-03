@@ -82,8 +82,11 @@ const AFFIRM: [&str; 5] = [
     "great question",
 ];
 
+/// A surface-feature extractor.
+pub type FeatureFn = fn(&str) -> f64;
+
 /// The declared surface features: name and extractor.
-pub const FEATURES: [(&str, fn(&str) -> f64); 8] = [
+pub const FEATURES: [(&str, FeatureFn); 8] = [
     ("len_chars", |t| t.chars().count() as f64),
     ("n_lines", |t| t.lines().count() as f64),
     ("has_code_fence", |t| f64::from(u8::from(t.contains("```")))),
