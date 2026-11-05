@@ -19,7 +19,7 @@ pub const FORMAT: &str = "corpusforge-compiled-v1";
 /// Tool name recorded by `--seal` ingest steps.
 pub const INGEST_TOOL: &str = "corpusforge-ingest";
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct CompileOptions {
     pub split: SplitConfig,
     /// Input is loose JSONL (partial objects); fill defaults, record an ingest step, compute ids.
@@ -29,17 +29,6 @@ pub struct CompileOptions {
     /// Resolved sources (`corpusforge resolve`, `--sources`): loose records that name one get its pinned source, revision and
     /// licence and a `corpusforge-resolve` history step. Needs `seal`.
     pub sources: Vec<crate::catalog::DatasetRecord>,
-}
-
-impl Default for CompileOptions {
-    fn default() -> Self {
-        CompileOptions {
-            split: SplitConfig::default(),
-            seal: false,
-            commit: String::new(),
-            sources: Vec::new(),
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -405,8 +394,10 @@ mod tests {
         let a = compile(&input, &CompileOptions::default()).unwrap();
         let b = compile(&input, &CompileOptions::default()).unwrap();
         assert_eq!(a.data_manifest_hash, b.data_manifest_hash);
-        let mut other = CompileOptions::default();
-        other.split = SplitConfig::parse_weights("another-seed", "1:1:1").unwrap();
+        let other = CompileOptions {
+            split: SplitConfig::parse_weights("another-seed", "1:1:1").unwrap(),
+            ..CompileOptions::default()
+        };
         assert_ne!(
             compile(&input, &other).unwrap().data_manifest_hash,
             a.data_manifest_hash
