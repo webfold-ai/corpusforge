@@ -27,14 +27,14 @@ repos, each of which is shipped and operative today. Read this list as
 |---|---|---|
 | **Workflow orchestrator** | `Ptyktos/temporal-deploy`, `Ptyktos/temporal-workers`, `Ptyktos/temporal-workflows` | Durable execution (Temporal Schedules as cron, retry/backoff/timeout, Signals for HITL, full replay/audit) for both data pipelines and agent workflows. **The Ptyktos answer to Dagster / Prefect / Airflow is Temporal.** |
 | **Source scheduler** | `temporal-workers/crates/subscriptions` | `Subscription { source: SourceKind × selector × schedule × target Iceberg table }` + a pure `reconcile(desired, live) → ScheduleAction[]` diff that `sync_subscriptions` applies to Temporal Schedules. Seed `examples/subscriptions.toml` covers arXiv/CKAN/feeds/GitHub/YouTube/Spotify/Atproto/ArcGIS/WFS/energy/GTFS/NEMWEB/ACMA-RRL/XLSX/HuggingFace/OAI-PMH/DOAJ/Trove/OpenAlex/BoM/ABR/G-NAF/ASIC/web-scraper/dataset-watch/PDF. |
-| **Acquisition** | `Ptyktos/webfold`, `Ptyktos/webfold-fleet` | Fetch + WARC write (`bench_warc`/`dump_warc`/`bench_warc_par` in `webfold/src/main.rs`), headless browser + CDP server, stealth engine, streaming crawler, MCP server. |
-| **Conversion** | `Ptyktos/superdocuments` | Native HTML → Markdown (`to_blocks`/`render`), DOCX/PPTX/XLSX/XLSB/ODF/EPUB/RTF/CSV conversion, PDF parsing, OCR fallback, `DocumentGraph` provenance. Webfold re-exports it; legacy XLS stays in webfold. |
+| **Acquisition** | `webfold-ai/webfold`, `webfold-ai/webfold-fleet` | Fetch + WARC write (`bench_warc`/`dump_warc`/`bench_warc_par` in `webfold/src/main.rs`), headless browser + CDP server, stealth engine, streaming crawler, MCP server. |
+| **Conversion** | `webfold-ai/superdocuments` | Native HTML → Markdown (`to_blocks`/`render`), DOCX/PPTX/XLSX/XLSB/ODF/EPUB/RTF/CSV conversion, PDF parsing, OCR fallback, `DocumentGraph` provenance. Webfold re-exports it; legacy XLS stays in webfold. |
 | **Hash / IO** | `Ptyktos/apeiron` (GitHub) | Raw-bytes + BLAKE3 identity + magic-byte sniffing. The canonical fixed-shard `Table<K,V,H,N>` over `R[x]/(x²-σ)`. Lean-proved. |
 | **State / dedup** | `Ptyktos/hashtrinity` | `Table<K,V>` with four merge faces (set / map / count / graph), no hash for coordinate keys, HashDOS-immune. Lean-proved count/map dedup. |
 | **Data plane** | `Ptyktos/lakehouse-deploy` (Spice.ai + Lakekeeper + Iceberg REST catalog) | Iceberg lake; per-tenant landing zone (`tenants/<id>/raw`); the substrate every pipeline writes to. |
 | **Lakehouse on-ramp** | `extract4llm/crates/iceberg-sink` (archived — see migration) | `auspublic-core` `Sink` that appends harvested records into an Iceberg table (3-col raw landing: `record` JSON + `source` + `extracted_at`). |
 | **Lakehouse write library** | `Ptyktos/sangdb` | The sangorm/data store engine; the lake's metadata plane. |
-| **Governance** | `Ptyktos/corpusforge` (this repo) | `extract → scan → redact → ontology → corpus → adapt → AIBOM`; native offline scan/redact via `pii-core`; chunkfold boundary-read chunking; guardfold Jaccard-sketch coreset; adapt → witness JSONL (text/class/label/kind/name/trace_id). |
+| **Governance** | `webfold-ai/corpusforge` (this repo) | `extract → scan → redact → ontology → corpus → adapt → AIBOM`; native offline scan/redact via `pii-core`; chunkfold boundary-read chunking; guardfold Jaccard-sketch coreset; adapt → witness JSONL (text/class/label/kind/name/trace_id). |
 | **PII / secret detection** | `Ptyktos/pii-svc` | Deterministic regex/checksum PII + trufflehog/rusty-hog-class secret detectors + operator identity denylist. Apache-2.0, self-hosted, single binary. |
 | **ML substrate** | `Ptyktos/modelfold` | `foldtrain` (Gram + ridge solve), `ridgefold`, `countlm` (suffix-count LM whose state *is* a Table), `tokenizer`, `safetensors`, `speclane` spectral fold, `simt`/`gpu` (Vulkan SPIR-V). The Ptyktos answer to NeMo Curator's GPU-classify stages. |
 | **Admission / tier switchyard** | `Ptyktos/guardfold` | Split-conformal admission guard + model-tier switchyard. Jaccard sketch primitive reused by corpusforge's coreset. |
@@ -283,5 +283,5 @@ first-class flag on `webfold source`:
   kept as-is. The migration is *wiring them to replace the archived
   extract4llm workspace*, not a re-architecture.
 - **No new Ptyktos governance pieces.** The migration rides the
-  `ptyktos-governance-check` (Ptyktos/webfold-bench PR #4) and the
-  Ptyktos DoD standard (Ptyktos/webfold PR #3) as-is.
+  `ptyktos-governance-check` (webfold-ai/webfold-bench PR #4) and the
+  Ptyktos DoD standard (webfold-ai/webfold PR #3) as-is.

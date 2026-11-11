@@ -2,6 +2,7 @@
 name = "corpusforge"
 version = "0.2.0"
 edition = "2021"
+license = "Apache-2.0"
 description = "Unified corpus-governance CLI: extract → scan/redact (PII + trufflehog-class secrets) → ontology → corpus → adapt → AIBOM. Built on Ptyktos webfold + superdocuments + hashtrinity + guardfold + pii-core."
 
 [[bin]]

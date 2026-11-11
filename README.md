@@ -192,3 +192,7 @@ corpusforge compile records.jsonl out/ --commit "$(git rev-parse HEAD)"
 corpusforge audit all out/ --allow-exec --benchmarks benchmark-hashes.tsv
 corpusforge prefs-audit out/ --allow-exec
 ```
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).
