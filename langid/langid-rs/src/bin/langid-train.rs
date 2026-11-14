@@ -5,7 +5,7 @@
 //!
 //! 1. **the alphabet** — case-folded character frequencies, top 1023 to classes. A fixed type
 //!    choice resolved once, never trained against a loss: the FACE-2 control.
-//! 2. **the trigram counts** — a [`hashtrinity::Table`] Count face per language. `+` is a
+//! 2. **the trigram counts** — a [`wirefold::Table`] Count face per language. `+` is a
 //!    commutative monoid, so the fold is order-free and shard-mergeable, and one pass is the whole
 //!    training run.
 //! 3. **the read** — a per-language alphabet (its profile trigrams plus one other symbol) with
@@ -19,7 +19,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 
-use hashtrinity::Table;
+use wirefold::Table;
 use langid_rs::lift::{
 	script_index, trigram_key, CLASS_MAX, CLASS_OTHER, NUM_SCRIPTS, SCRIPT_UNROUTED,
 };

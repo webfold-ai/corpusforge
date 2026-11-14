@@ -1,4 +1,4 @@
-//! `langid-rs` — character-trigram language identification on the `hashtrinity` table.
+//! `langid-rs` — character-trigram language identification on the apeiron table (re-exported by wirefold).
 //!
 //! A fixed trigram lift, a folded count model, a closed-form log-probability read. The lift is a
 //! type choice and the read is closed form, which is the FACE-2 and SEED-2 pair in

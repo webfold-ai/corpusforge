@@ -1,4 +1,4 @@
-# langid — language identification on the hashtrinity table
+# langid — language identification on the apeiron table (via wirefold)
 
 A 70-language detector on the ptyktos substrate: a fixed character-trigram lift, a count fold, and
 a closed-form background-subtracted read. The point of the exercise was to measure it against
@@ -23,8 +23,8 @@ cargo run --release -p langid-harness -- bench data/model.langid
 | path | what |
 |---|---|
 | `langid-rs/src/lift.rs` | the lift: codepoint to class, three classes to a 30-bit key, codepoint to writing system. A fixed type choice, nothing learned |
-| `langid-rs/src/model.rs` | the detector: a `hashtrinity::CoordMap` trigram index, an 8 KB L1 membership filter, a `hashtrinity::Dense` per-document count array, and the inverted posting list the read walks |
-| `langid-rs/src/bin/langid-train.rs` | the training pass. A `hashtrinity::Table` Count face per language, one pass, closed form |
+| `langid-rs/src/model.rs` | the detector: a `wirefold::CoordMap` trigram index, an 8 KB L1 membership filter, a local `Dense` adapter per-document count array, and the inverted posting list the read walks |
+| `langid-rs/src/bin/langid-train.rs` | the training pass. A `wirefold::Table` Count face per language, one pass, closed form |
 | `langid-harness/src/main.rs` | the interleaved three-way comparison. Allocation-free, refusals scored as misses |
 | `tools/prep_corpus.py` | the corpora and the frozen train/held-out split |
 | `tools/box-run.sh` | build, retrain and run on the 8-core box, in one step |

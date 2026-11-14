@@ -1,20 +1,40 @@
-//! The detector: a `hashtrinity` trigram index, an inverted trigram-to-language posting list, and
+//! The detector: an apeiron-table trigram index, an inverted trigram-to-language posting list, and
 //! a closed-form log-probability read.
 //!
-//! # Where the hashtrinity primitive does the work
+//! # Where the apeiron table does the work (re-exported by wirefold)
 //!
 //! | structure | face | why that face and not another |
 //! |---|---|---|
-//! | trigram key -> dense index | [`hashtrinity::CoordMap`] | 30-bit coordinate keys resolved exactly, with no key column: the key regenerates from the address, so the slot stores 8 bytes of coordinate and 4 of value and nothing else |
-//! | per-document trigram counts | [`hashtrinity::Dense`] | the index *is* the address, so a count is one load and one add with no probe at all |
-//! | training-time trigram counts | [`hashtrinity::Table`] Count face | `add` over an iterator, and the merge is `+`, so the per-language folds are order-free and shard-mergeable |
+//! | trigram key -> dense index | [`wirefold::CoordMap`] | 30-bit coordinate keys resolved exactly, with no key column: the key regenerates from the address, so the slot stores 8 bytes of coordinate and 4 of value and nothing else |
+//! | per-document trigram counts | [`Dense`] (local, 3 methods over a `Vec<i32>`) | the index *is* the address, so a count is one load and one add with no probe at all; apeiron does not expose a dense array, so this is the smallest adapter |
+//! | training-time trigram counts | [`wirefold::Table`] Count face | `add` over an iterator, and the merge is `+`, so the per-language folds are order-free and shard-mergeable |
 //!
 //! No `std::collections` map or set appears in this crate. The per-document score row is a `Vec`
 //! because it is a dense array indexed by language id, not a keyed lookup.
 
 use std::path::Path;
 
-use hashtrinity::{CoordMap, Dense};
+use wirefold::CoordMap;
+
+/// A direct-addressed count array: the index is the address. Local because apeiron's table module has no
+/// dense face at the pinned revision; this is exactly the three operations the scratch buffer uses
+/// (`zeros`, `get`, `add`) over a `Vec<i32>`.
+struct Dense<T>(Vec<T>);
+
+impl Dense<i32> {
+	#[inline]
+	fn zeros(n: usize) -> Self {
+		Self(vec![0; n])
+	}
+	#[inline(always)]
+	fn get(&self, i: usize) -> i32 {
+		self.0[i]
+	}
+	#[inline(always)]
+	fn add(&mut self, i: usize, v: i32) {
+		self.0[i] += v;
+	}
+}
 
 use crate::lift::{
 	class_of, script_index, trigram_key, BMP_END, CLASS_OTHER, NUM_SCRIPTS, SCRIPT_UNROUTED,
@@ -220,7 +240,7 @@ impl Detector {
 			// The L1 filter first, the 393 KB index second. The order is the whole point: the
 			// filter is 8 KB and always resident, the index is not. The window is the top
 			// FILTER_BITS of the same `key * PHI` the index reads, so the two never disagree.
-			let w = (key.wrapping_mul(hashtrinity::PHI) >> (64 - FILTER_BITS)) as usize;
+			let w = (key.wrapping_mul(wirefold::PHI) >> (64 - FILTER_BITS)) as usize;
 			if self.filter[w >> 6] >> (w & 63) & 1 == 1 {
 				if let Some(&t) = self.index.get(&key) {
 					if s.counts.get(t as usize) == 0 {
@@ -501,7 +521,7 @@ impl Detector {
 fn build_filter(keys: &[u32]) -> Vec<u64> {
 	let mut f = vec![0u64; (1 << FILTER_BITS) / 64];
 	for k in keys {
-		let w = ((*k as u64).wrapping_mul(hashtrinity::PHI) >> (64 - FILTER_BITS)) as usize;
+		let w = ((*k as u64).wrapping_mul(wirefold::PHI) >> (64 - FILTER_BITS)) as usize;
 		f[w >> 6] |= 1u64 << (w & 63);
 	}
 	f

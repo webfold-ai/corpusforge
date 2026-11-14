@@ -9,5 +9,5 @@ description = "The interleaved three-way comparison: langid-rs against whichlang
 langid-rs = { path = "../langid-rs" }
 # The two baselines, cloned read-only under ref/ and built from source, unmodified. The path deps
 # are relative so the same absolute layout resolves on the build box.
-whichlang = { path = "../../ref/whichlang" }
-whatlang = { path = "../../ref/whatlang-rs" }
+whichlang = { path = "../ref/whichlang" }
+whatlang = { path = "../ref/whatlang-rs" }

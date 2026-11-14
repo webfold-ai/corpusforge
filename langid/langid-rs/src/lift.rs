@@ -23,7 +23,7 @@ pub const BMP_END: u32 = 0x1_0000;
 
 /// A three-character window folded into one `u32` key: `a << 20 | b << 10 | c`.
 ///
-/// The key is 30 bits, so `hashtrinity` routes it by `key * PHI` and takes the top `bits` as the
+/// The key is 30 bits, so the apeiron table routes it by `key * PHI` and takes the top `bits` as the
 /// home slot. The address is not the key, so the table is a `CoordMap` with a fold; the profile is
 /// built from the same arithmetic the detector probes with, so a key that is in the model is found
 /// by the same fold that put it there.

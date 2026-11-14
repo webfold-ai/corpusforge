@@ -4,7 +4,7 @@
 //! that must turn it red. The mutation is not run in CI — it is written down because the claim
 //! "this test would catch that" is only checkable by a reader who then does it.
 
-use hashtrinity::PHI;
+use wirefold::PHI;
 use langid_rs::lift::{
 	script_index, trigram_key, BMP_END, CLASS_OTHER, NUM_SCRIPTS, SCRIPT_UNROUTED,
 };
