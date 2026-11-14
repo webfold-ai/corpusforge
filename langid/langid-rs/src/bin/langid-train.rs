@@ -192,7 +192,7 @@ fn main() {
 	let mut rows = read_jsonl(&args.train);
 	if !args.restrict.is_empty() {
 		let before = rows.len();
-		rows.retain(|r| args.restrict.iter().any(|c| *c == r.lang));
+		rows.retain(|r| args.restrict.contains(&r.lang));
 		eprintln!(
 			"restricted to {} languages: {} of {} training rows kept",
 			args.restrict.len(),
@@ -370,7 +370,7 @@ fn fold_corpus(rows: &[Row]) -> Folded {
 fn sweep_budget(rows: &[Row], folded: &Folded, validation: &str, restrict: &[String]) -> usize {
 	let mut val = read_jsonl(validation);
 	if !restrict.is_empty() {
-		val.retain(|r| restrict.iter().any(|c| *c == r.lang));
+		val.retain(|r| restrict.contains(&r.lang));
 	}
 	if val.is_empty() {
 		eprintln!("validation slice {validation} is empty, budget {DEFAULT_BUDGET}");
