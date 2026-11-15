@@ -1,0 +1,13 @@
+[package]
+name = "langid-harness"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "The interleaved three-way comparison: langid-rs against whichlang and whatlang-rs on the same held-out rows."
+
+[dependencies]
+langid-rs = { path = "../langid-rs" }
+# The two baselines, cloned read-only under ref/ and built from source, unmodified. The path deps
+# are relative so the same absolute layout resolves on the build box.
+whichlang = { path = "../ref/whichlang" }
+whatlang = { path = "../ref/whatlang-rs" }

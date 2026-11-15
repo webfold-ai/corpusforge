@@ -1,0 +1,13 @@
+[package]
+name = "langid-rs"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Character-trigram language identification on the apeiron table (via wirefold): a fixed trigram lift, a folded count model, a closed-form log-probability read."
+
+[dependencies]
+# The table (CoordMap, Table, PHI) lives in apeiron and wirefold re-exports it at its crate root; this is the same
+# pin webfold-saas-api uses, so the graph holds one source id. default-features = false: the codec is not used,
+# which keeps TLS and the syntax surfaces out of the dependency graph of a language detector.
+wirefold = { version = "0.1.0", git = "https://github.com/webfold-ai/wirefold", rev = "ba9a71284844cd1a7f14ae3b7105ad972aaa9e07", default-features = false }
+

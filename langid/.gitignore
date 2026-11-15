@@ -1,0 +1,6 @@
+/target
+/data/
+/data2/
+/ref
+__pycache__/
+*.pyc

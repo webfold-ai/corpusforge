@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["langid-rs", "langid-harness"]
+
+# Release settings live here, not in a member: cargo ignores a member's [profile]. `panic = "abort"`
+# is a real speed claim for this workload, so it is stated where it takes effect. RUSTFLAGS
+# -C target-cpu is NOT set here on purpose — the baselines in ref/ are built by the same command,
+# so they get the same ISA, and the pinned taskset keeps the comparison on one socket.
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
