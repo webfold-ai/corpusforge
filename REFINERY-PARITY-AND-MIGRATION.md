@@ -33,7 +33,7 @@ repos, each of which is shipped and operative today. Read this list as
 | **State / dedup** | `Ptyktos/hashtrinity` | `Table<K,V>` with four merge faces (set / map / count / graph), no hash for coordinate keys, HashDOS-immune. Lean-proved count/map dedup. |
 | **Data plane** | `Ptyktos/lakehouse-deploy` (Spice.ai + Lakekeeper + Iceberg REST catalog) | Iceberg lake; per-tenant landing zone (`tenants/<id>/raw`); the substrate every pipeline writes to. |
 | **Lakehouse on-ramp** | `extract4llm/crates/iceberg-sink` (archived — see migration) | `auspublic-core` `Sink` that appends harvested records into an Iceberg table (3-col raw landing: `record` JSON + `source` + `extracted_at`). |
-| **Lakehouse write library** | `Ptyktos/sangdb` | The sangorm/data store engine; the lake's metadata plane. |
+| **Lakehouse write library** | `webfold-ai/iotadb` | The sangorm/data store engine; the lake's metadata plane. |
 | **Governance** | `Ptyktos/corpusforge` (this repo) | `extract → scan → redact → ontology → corpus → adapt → AIBOM`; native offline scan/redact via `pii-core`; chunkfold boundary-read chunking; guardfold Jaccard-sketch coreset; adapt → witness JSONL (text/class/label/kind/name/trace_id). |
 | **PII / secret detection** | `Ptyktos/pii-svc` | Deterministic regex/checksum PII + trufflehog/rusty-hog-class secret detectors + operator identity denylist. Apache-2.0, self-hosted, single binary. |
 | **ML substrate** | `Ptyktos/modelfold` | `foldtrain` (Gram + ridge solve), `ridgefold`, `countlm` (suffix-count LM whose state *is* a Table), `tokenizer`, `safetensors`, `speclane` spectral fold, `simt`/`gpu` (Vulkan SPIR-V). The Ptyktos answer to NeMo Curator's GPU-classify stages. |
@@ -66,7 +66,7 @@ named pieces. §1 maps each named piece to these layers.
 | Tokenisation / shuffling | `modelfold/tokenizer` (BPE) + `modelfold/safetensors` (dep-free reads over a Table) | None significant. |
 | Mixture / weighting experiments | `modelfold` ships `countlm` (Kneser–Ney smoothing over a `FreqMap`); mixture weighting is per-config, not a separate crate | A formal "mixture experiments" framework (DCLM-style) is **not** present. Treat as future work (§3). |
 | Training + evaluation loop | `modelfold/foldtrain` (Gram + ridge, order-free monoid accumulate) + the bench harness family (`modelfold/bench_h2h`, `relayfold-bench`, `webfold-bench`, `agent-evals`) | None significant. |
-| Ray + object storage | Temporal + Spice.ai + Iceberg + sangdb (no Ray) | None — Temporal + Iceberg + sangdb are the Ptyktos substitute, and they are stronger on durable execution than Ray-on-Ray. |
+| Ray + object storage | Temporal + Spice.ai + Iceberg + iotadb (no Ray) | None — Temporal + Iceberg + iotadb are the Ptyktos substitute, and they are stronger on durable execution than Ray-on-Ray. |
 
 ### 1.3 vs [scrapy/scrapy](https://github.com/scrapy/scrapy)
 
@@ -75,7 +75,7 @@ named pieces. §1 maps each named piece to these layers.
 | Crawl engine + scheduling | `webfold/src/streaming_crawl.rs` + `webfold/src/crawl_index.rs` (crawl_index = URL + content-hash dedup + frontier state) | None significant for single-host / single-tenant crawls. |
 | Middleware / pipelines / Feed exports | `webfold`'s request/response middleware chain + the Iceberg/JSONL/Parquet sinks via `extract4llm/iceberg-sink` (migrated to webfold) | A formal "pipeline middleware" abstraction (`process_spider_output`, `process_item`) is **not** present; webfold's pipeline is the convert→sink chain. Documented as a deliberate simplification. |
 | robots.txt / politeness | `webfold/src/serp.rs` (robots); webfold's transport has retry/backoff; per-host concurrency in `streaming_crawl` | None significant. |
-| Distributed frontier | **The real gap.** webfold's `crawl_index` is single-process state (sangdb-backed in fleet deployments). Scrapy + frontera-style *durable, distributed* frontier across many workers is **not** a shipped Ptyktos piece yet. | See §3 frontier piece. |
+| Distributed frontier | **The real gap.** webfold's `crawl_index` is single-process state (iotadb-backed in fleet deployments). Scrapy + frontera-style *durable, distributed* frontier across many workers is **not** a shipped Ptyktos piece yet. | See §3 frontier piece. |
 
 ### 1.4 vs [scrapy-plugins/scrapy-playwright](https://github.com/scrapy-plugins/scrapy-playwright)
 
@@ -93,7 +93,7 @@ missing-content or interaction).
 
 | Frontera piece | Ptyktos equivalent | Gap |
 |---|---|---|
-| Distributed URL frontier (prioritisation, revisit scheduling, per-host policy) | `webfold/src/crawl_index.rs` (single-process); `webfold-fleet` Pool for fleet-level session management | **Genuine gap.** A distributed frontier service that fronts many webfold workers, backed by sangdb or sangorm, is **not** shipped. **This is the highest-leverage piece to build next** (§3). |
+| Distributed URL frontier (prioritisation, revisit scheduling, per-host policy) | `webfold/src/crawl_index.rs` (single-process); `webfold-fleet` Pool for fleet-level session management | **Genuine gap.** A distributed frontier service that fronts many webfold workers, backed by iotadb or sangorm, is **not** shipped. **This is the highest-leverage piece to build next** (§3). |
 | Politeness + adaptive throttling | webfold's transport + streaming_crawl (per-host concurrency) | None significant. |
 
 ### 1.6 vs [NVIDIA-NeMo/Curator](https://github.com/NVIDIA-NeMo/Curator)
@@ -208,9 +208,9 @@ modelfold after the raw-landing ingest is proven.
 A new Ptyktos crate — working name `ptyktos-frontier` — that fronts many
 webfold workers:
 
-- Durable URL frontier (sangdb-backed) with priority + per-host
+- Durable URL frontier (iotadb-backed) with priority + per-host
   concurrency + adaptive throttling.
-- Distributed politeness (per-host token bucket persisted in sangdb).
+- Distributed politeness (per-host token bucket persisted in iotadb).
 - Policy hooks: `robots.txt` evaluation (delegated to webfold), source
   allow/deny (from `subscriptions.toml`), per-tenant quotas.
 - APIs the webfold worker calls: `frontier.next() → URL`, `frontier.mark(url, status)`.
@@ -278,7 +278,7 @@ first-class flag on `webfold source`:
 - **No implementation of anything in §3 yet.** This is the plan; the
   build waves are the next step.
 - **No rewrite of the existing Ptyktos substrate.** apeiron, hashtrinity,
-  transport, sangdb, corpusforge, temporal-workers, webfold,
+  transport, iotadb, corpusforge, temporal-workers, webfold,
   superdocuments, modelfold, pii-svc, guardfold, ferrousgate are all
   kept as-is. The migration is *wiring them to replace the archived
   extract4llm workspace*, not a re-architecture.

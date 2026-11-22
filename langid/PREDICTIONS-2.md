@@ -74,12 +74,12 @@ then reported as the result.
 | 6. confidence | 15+ independent interleaved runs per benchmark cell, a 2000-resample bootstrap 95% CI on every macro-F1 and accuracy, and a paired bootstrap of the per-row correctness difference against each baseline. Prediction: the 95% CI half-width on a 70-way macro-F1 over 21 000 rows is under 0.005, so any gap under 0.005 is reported as a tie, not a win. |
 | 7. small-sample languages | held-out raised to at least 500 rows per language wherever a source has them. Prediction: WiLI gives 1000 per language for 67 of the 70; `zul` cannot reach 500 from any source checked and is reported at its true count with the source list. **Refutation:** every one of the 70 reaching 500 without a new source. |
 | 8. whichlang fairness | a detector RETRAINED at 16 languages, not a post-filter, reported beside the post-filtered one. Prediction: the retrained 16 beats the post-filter on its own 16, because the vocabulary is spent on 16 languages instead of 70. |
-| 9. sangdb | an attempt to build the real `sangdb` face, or the exact build failure with its error, plus an in-process equivalent labelled NOT sangdb. No sangdb number may be claimed unless a sangdb face ran. |
+| 9. iotadb | an attempt to build the real `iotadb` face, or the exact build failure with its error, plus an in-process equivalent labelled NOT iotadb. No iotadb number may be claimed unless a iotadb face ran. |
 | 10. proofs | one or more Lean theorems that exist on disk and pass `lake build`, on the monotone-fold statement for the score read and on the fixed-point quantisation error bound. The accuracy is NOT proved and must not be described as proved. |
 
 ## D4 — the claims this round must not make
 
-- No sangdb number unless a sangdb face ran. SangStore is a BTreeMap plus a log; it is not sangdb.
+- No iotadb number unless a iotadb face ran. SangStore is a BTreeMap plus a log; it is not iotadb.
 - No accuracy claim as proved. The Lean work covers the read's algebra and the quantisation bound.
 - No cross-ISA speed number from emulation. QEMU timings are labelled as emulation timings.
 - No model-size claim against a debug build, and no ratio between a release and a debug binary.
