@@ -2,7 +2,7 @@
 # corpusforge/pipelines/darkweb.sh
 #
 # End-to-end orchestration of the dark-web intel pipeline using only existing
-# Ptyktos tools. Each tier boundary is an honest call into a named binary:
+# external tools. Each tier boundary is an honest call into a named binary:
 #
 #   1. Webfold scrape (TorFetcher)         →  .md
 #   2. corpusforge scan (PII/secret gate)  →  exit 2 on gate trip

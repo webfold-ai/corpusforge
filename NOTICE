@@ -1,0 +1,12 @@
+corpusforge
+Copyright 2026 the corpusforge authors.
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This is a preview build of research code. It is not published to crates.io.
+
+Portions of src/quality.rs are a Rust port of the document quality filters in Hugging Face datatrove
+(https://github.com/huggingface/datatrove, Apache-2.0): GopherQualityFilter, GopherRepetitionFilter,
+C4QualityFilter and FineWebQualityFilter. src/minhash.rs and src/shard.rs are modelled on datatrove's MinHash
+deduplication and task model. See ATTRIBUTION.md. Dependencies are fetched by Cargo under their own licences;
+see THIRD-PARTY-LICENSES.md.

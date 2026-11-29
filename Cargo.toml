@@ -3,7 +3,8 @@ name = "corpusforge"
 version = "0.2.0"
 edition = "2021"
 license = "Apache-2.0"
-description = "Unified corpus-governance CLI: extract → scan/redact (PII + trufflehog-class secrets) → ontology → corpus → adapt → AIBOM. Built on Ptyktos webfold + superdocuments + hashtrinity + guardfold + pii-core."
+description = "Corpus-governance CLI: extract, scan/redact (PII and secrets), dedup/near-dup, quality filters, coreset, data compiler and audits."
+publish = false
 
 [[bin]]
 name = "corpusforge"
@@ -13,12 +14,9 @@ path = "src/main.rs"
 opt-level = 3
 
 [dependencies]
-# Ptyktos stack — every dep resolves from its Ptyktos GitHub URL at the revision
-# the org-wide pin directive tracks. The exact revisions match webfold main's
-# current pins, so the hashtrinity Table<K,V> is the SAME SourceId across the
-# graph (required for cross-crate Table<K,V> type equality — the hashtrinity
-# same-source-id comment in webfold's Cargo.toml is the same constraint this
-# manifest obeys).
+# Git dependencies. These must resolve to the same revisions as webfold main so that the
+# hashtrinity `Table<K,V>` is the same SourceId across the graph (required for cross-crate
+# type equality).
 #
 # Update the pins in lockstep with webfold.
 
@@ -45,9 +43,8 @@ hashtrinity     = { git = "https://github.com/Ptyktos/hashtrinity",    rev = "4d
 # selection (the dedup → coreset chain that follows exact-hash dedup).
 guardfold       = { git = "https://github.com/Ptyktos/guardfold",      branch = "master" }
 
-# PII + secret detection/redaction (the scan/redact core). Path dep on the
-# local pii-svc checkout — pii-svc is the alive Ptyktos-adjacent GitHub repo
-# whose `pii-core` crate powers corpusforge's offline scan/redact.
+# PII + secret detection/redaction (the scan/redact core): the `pii-core` crate from
+# the repository now named webfold-ai/terredactal (formerly pii-svc).
 pii-core = { git = "https://github.com/Ptyktos/pii-svc", branch = "main" }
 
 # CLI parsing — stdlib handles the rest (String-error Context trait + recursive

@@ -2,11 +2,13 @@
 
 ![corpusforge social preview](assets/social-card.png)
 
+> **Preview build.** Research code, not published to crates.io (`publish = false`), no stability, compatibility or support guarantee, results not peer reviewed.
+
 One CLI for the corpus-governance pipeline: **extract → scan/redact → ontology → corpus → adapt → AIBOM**.
 
-`scan` and `redact` are native and offline — they link [`pii-core`](https://github.com/sanguinehost/pii-svc)
-(deterministic regex/checksum PII, the trufflehog/rusty-hog-class secret detectors, and the operator
-identity denylist; NER off). PDF extraction, chunking, dedup, coreset selection, and Auto-trace
+`scan` and `redact` are native and offline — they link `pii-core` from
+[`webfold-ai/terredactal`](https://github.com/webfold-ai/terredactal) (deterministic regex/checksum PII,
+secret detectors in the style of trufflehog / rusty-hog, and an operator identity denylist; NER off). PDF extraction, chunking, dedup, coreset selection, and Auto-trace
 adaptation are native library calls; non-PDF extraction, ontology, and AIBOM still orchestrate the
 existing external tools.
 
@@ -47,22 +49,17 @@ line) or `PII_IDENTITY_TERMS` (see `pii-core::identity`).
 
 ## Build
 
-`pii-core` is a **path dependency** (`../pii-svc/crates/pii-core`); check out
-[`sanguinehost/pii-svc`](https://github.com/sanguinehost/pii-svc) beside this repo:
-
-```text
-<workspace>/
-  pii-svc/         # provides pii-core
-  corpusforge/     # this repo
-```
-
 ```sh
 cargo build --release
+cargo build --release --features slice      # adds `corpusforge slice` (parquet)
 PII_IDENTITY_FILE=identity.tsv ./target/release/corpusforge scan ./some/dir
 ```
 
-(Until `pii-svc`'s identity/secret detection lands on `main`, build against its
-`feat/identity-denylist` branch.)
+All dependencies are Cargo git dependencies (see `Cargo.toml`). **As of this audit several of them are in
+repositories that are not public** (`webfold-ai/webfold`, `webfold-ai/guardfold`, `webfold-ai/terredactal`
+(provides `pii-core`), `Ptyktos/hashtrinity` (archived, private) and `Ptyktos/kleis` (not found)), so an outside
+build fails until those are public or replaced. Dependency licences are in
+[`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md).
 
 ## Sharded corpus runs
 
@@ -193,6 +190,9 @@ corpusforge audit all out/ --allow-exec --benchmarks benchmark-hashes.tsv
 corpusforge prefs-audit out/ --allow-exec
 ```
 
-## License
+## Licence and attribution
 
-Apache-2.0. See [LICENSE](LICENSE).
+Apache-2.0, see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). The quality filters and the MinHash near-duplicate
+stage are ports or models of Hugging Face datatrove's, and several algorithms come from published papers; what was
+copied or reimplemented, and what is unverified, is in [`ATTRIBUTION.md`](ATTRIBUTION.md). Security reports:
+[`SECURITY.md`](SECURITY.md). Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md).
