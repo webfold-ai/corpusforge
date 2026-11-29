@@ -5,7 +5,7 @@ data-lifecycle flow. Each pipeline:
 
 - is a single shell script — `pipeline.sh` (no Python glue, no DAG engine)
 - calls only named binaries (`webfold`, `sangsec-scan`, `corpusforge`)
-- requires `sangsec-scan` and its rule pack, which are not part of this repository and not currently public, so this pipeline cannot be run by an outsider yet
+- requires `sangsec-scan` and its rule pack, which come from `webfold-ai/sangsec` (public) and are not part of this repository
 - fails loud at the first gate; no silent tier skipping
 - writes a capture-manifest.json with TLP marking, retention, and tier paths
 
