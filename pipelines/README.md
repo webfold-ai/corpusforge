@@ -1,10 +1,11 @@
 # corpusforge/pipelines
 
-End-to-end orchestration scripts that wire Ptyktos binaries into a complete
+End-to-end orchestration scripts that wire named binaries into a complete
 data-lifecycle flow. Each pipeline:
 
 - is a single shell script — `pipeline.sh` (no Python glue, no DAG engine)
-- calls only named Ptyktos binaries (`webfold`, `sangsec-scan`, `corpusforge`)
+- calls only named binaries (`webfold`, `sangsec-scan`, `corpusforge`)
+- requires `sangsec-scan` and its rule pack, which come from `webfold-ai/sangsec` (public) and are not part of this repository
 - fails loud at the first gate; no silent tier skipping
 - writes a capture-manifest.json with TLP marking, retention, and tier paths
 
