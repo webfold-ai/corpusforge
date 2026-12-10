@@ -1,0 +1,55 @@
+---
+title: Build a corpus
+description: Chunking, exact dedup, near-duplicate removal, quality filters and the coreset.
+---
+
+> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+
+
+```text
+corpusforge corpus <in> <out> [--target F] [--rank R --world-size W] [--near-dup | --remove-list F]
+                [--quality gopher,c4,fineweb] [--chunk-bytes N] [--shingle N --bands N --rows N]
+```
+
+The corpus stage is chunk → exact dedup → near-dup → quality filters → coreset.
+
+## Chunking and exact dedup
+
+Chunks come from `webfold::chunk_markdown` at `--chunk-bytes` (default 1000). Exact dedup keeps hashes in a `hashtrinity` table, not the chunk text. A chunk's identity is its content hash, so duplicates meet on one rank.
+
+## Sharded runs
+
+`--rank R --world-size W` makes one task of W. Each task reads the whole input and keeps the chunks whose content hash falls in its partition, so the union of all tasks is exactly what a single run keeps, in input order within a task. Output goes to `OUT.RRRRR-of-WWWWW`, and a `.done` marker holding the counts is written only after the file is in place; a task with a marker is skipped on rerun.
+
+The dedup table is exact up to a 64-bit coordinate collision: about n²/2⁶⁵ over n unique chunks, so about 3e-4 at 1e8 chunks and 3e-2 at 1e9, whose only effect is dropping one unique chunk.
+
+## Near-duplicate removal
+
+`--near-dup` runs MinHash clustering over the survivors (word 5-gram shingles, a fixed-seed 64-bit hash family, 14 bands × 8 rows by default) and keeps the lowest-index chunk of each cluster. It needs a single task, because near-duplicates do not share a content hash and do not meet on one rank; `--near-dup` with `--world-size > 1` is refused with a pointer to the sharded form.
+
+The sharded form is two stages:
+
+```text
+corpusforge neardup-keys <in> <prefix> --rank R --world-size W    # stage 1: band keys per rank
+corpusforge neardup-reduce <prefix> --world-size W               # stage 2: writes PREFIX.remove
+corpusforge corpus <in> <out> --remove-list PREFIX.remove --rank R --world-size W
+```
+
+Stage 2 reads every rank's file, refuses a missing marker, a truncated file, disagreeing chunk counts or MinHash parameters, and writes the chunk indices to drop. It is one process holding a table entry per distinct bucket and a union-find over all chunks, so its memory grows with chunks × bands; only stage 1 and the final pass parallelize. The candidate probability for Jaccard similarity `s` is `1 - (1 - s⁸)¹⁴`, so this is a probabilistic filter, not an exact one.
+
+## Quality filters
+
+`--quality gopher,c4,fineweb` (also `gopher-rep`, or `all`) applies ports of datatrove's Gopher, GopherRepetition, C4 and FineWeb filters with datatrove's default thresholds, rule order and reject reasons. The unit is a chunk, so raise `--chunk-bytes` to judge document-sized pieces. Word and sentence splitting are rule-based approximations, not NLTK, so counts can differ from datatrove on unusual punctuation; the port has not been compared with datatrove output on a corpus.
+
+## Coreset
+
+`--target F` keeps a fraction of unique chunks by farthest-point selection over Jaccard sketches (`guardfold`). It costs `O(keep × n)` sketch distances and returns the same indices as the naive loop. Sketches are held in memory, and it runs per task on that task's survivors.
+
+## Tokenized shards
+
+```text
+corpusforge tokenize <in> <outdir> [--shard-tokens N] [--delimiter S]
+corpusforge tokenize-verify <outdir>
+```
+
+Splits the input on the corpus delimiter, tokenizes with the byte-level tokenizer (`byte-256-v1`), and writes `shard-NNNNN.bin`, `shard-NNNNN.idx` and `manifest.json`. The manifest is written last and every file is read back through the verifying reader; `tokenize-verify` re-checks the directory later. Documents are never split across shards.

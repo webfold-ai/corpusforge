@@ -1,0 +1,36 @@
+---
+title: Overview
+description: The corpus-governance pipeline, stage by stage, and where the data is checked.
+---
+
+> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+
+
+corpusforge is a set of stages over a corpus, plus the gates that decide whether the result is usable. The stages are independent subcommands; `pipeline` chains five of them.
+
+## The stages
+
+| stage | command | what it does |
+|---|---|---|
+| Extract | `corpusforge extract` | PDF goes native; non-PDF dispatches to `extract4llm`. |
+| Scan | `corpusforge scan <path>` | Finds secrets and PII offline, exits 2 on any finding, so it gates CI. |
+| Redact | `corpusforge redact <in> [-o out]` | Replaces every detected span with `[ENTITY_TYPE]`. |
+| Ontology | `corpusforge ontology` | Passes arguments to the ontology tagger. |
+| Corpus | `corpusforge corpus <in> <out>` | Chunks, dedups, optionally near-dedups, applies quality filters, then keeps a coreset. |
+| Compile | `corpusforge compile <records.jsonl> <outdir>` | Canonical records to six views plus a manifest. |
+| Audit | `corpusforge audit <name> <outdir>` | Eight gate-1 audits over a compiled directory. |
+| Prefs | `corpusforge prefs-audit <outdir>` | Gate 6 for SFT and preference pairs. |
+| AI-BOM | `corpusforge aibom [-o out]` | Generates the AI-BOM / SBOM. |
+
+## What is native and what is orchestrated
+
+Native: PDF extraction (`webfold::document` to `superdocuments::pdf`), chunking (`webfold::chunk_markdown`), exact dedup and the coreset (a `hashtrinity` table and `guardfold`'s Jaccard sketch), near-duplicate MinHash, quality-filter ports of datatrove's filters, the data compiler, and the audits. Orchestrated: non-PDF extraction, ontology tagging, and the AI-BOM, which shell out to the existing tools.
+
+## Data-quality gates
+
+Two gates sit after `compile`:
+
+- **Gate 1** (`corpusforge audit`): lineage, provenance, split, leakage, replay, truncation and synthetic-data audits.
+- **Gate 6** (`corpusforge prefs-audit`): SFT and preference-pair quality.
+
+Every audit prints `PASS` or `FAIL` with counts and examples, writes a JSON report, and exits 2 on FAIL. They fail closed: a missing input, an unparsable line, or a check that could not run is a FAIL, never a skipped PASS. The [audits reference](/reference/audits) lists what each one catches and cannot catch.

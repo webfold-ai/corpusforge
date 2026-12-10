@@ -1,0 +1,16 @@
+---
+title: Limits
+description: What corpusforge does not guarantee, and what it has not measured.
+---
+
+> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+
+
+- **Preview research code.** `publish = false`, no stability, compatibility or support guarantee, and results have not been peer reviewed.
+- **Outside builds fail** until corpusforge re-pins its git dependencies: `Cargo.toml` points at the old `Ptyktos` org (now `webfold-ai`) with dead revisions, so it does not build from its own lockfile.
+- **The quality-filter port is approximate.** Word and sentence splitting are rule-based, not NLTK, so counts can differ from datatrove on unusual punctuation; it has not been compared with datatrove output on a corpus.
+- **Near-duplicate removal is probabilistic**, not exact: the MinHash candidate probability at Jaccard similarity `s` is `1 - (1 - s⁸)¹⁴`. Stage 2 of the sharded form is single-process and its memory grows with chunks × bands.
+- **Exact dedup has a 64-bit collision floor** in the hashtrinity table: about 3e-4 at 1e8 chunks and 3e-2 at 1e9, dropping at most one unique chunk.
+- **The coreset is not scalable yet**: farthest-point selection is `O(keep × n)` sketch distances and all sketches are held in memory, per task.
+- **Replay is not a sandbox.** `--allow-exec` runs shell from the data; only use it on data you trust.
+- **Audits are heuristics.** Each has limits listed in the [audits reference](/reference/audits); a PASS is evidence, not proof.

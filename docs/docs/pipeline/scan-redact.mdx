@@ -1,0 +1,31 @@
+---
+title: Scan and redact
+description: The offline PII and secret stage, and how it gates a build.
+---
+
+> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+
+
+`scan` and `redact` are the same detectors the terredactal service exposes, linked natively as `pii-core` and run offline with NER off.
+
+## Scan
+
+```text
+corpusforge scan <path> [--quiet] [--max-bytes BYTES]
+```
+
+Walks a file or a directory tree and prints findings. It exits 2 when it finds anything, so a build step can treat it as a gate. `--max-bytes` (default 8 MiB) skips larger files. `--quiet` prints only a per-entity-type summary.
+
+The deterministic passes cover email, IP, phone, Luhn-validated cards, Australian identifiers (TFN, ABN, Medicare, ACN), international checksum IDs, PEM private keys, provider API-key prefixes, JWTs, and `keyword=value` credential assignments. Identity terms come from `PII_IDENTITY_FILE` or `PII_IDENTITY_TERMS`.
+
+## Redact
+
+```text
+corpusforge redact <in> [-o out]        # <in> may be `-` for stdin
+```
+
+Replaces every detected span with `[ENTITY_TYPE]`. Without `-o` the result goes to stdout.
+
+## Where the detection rules live
+
+The detectors are terredactal's `pii-core` crate, so the entity list and the caveats (shape-only secret detection, NER bias when NER is on) are documented at [terredactal's detection page](https://terredactal.docs.webfold.ai/detection). corpusforge runs it with NER off, so only the deterministic, secret and identity passes apply.

@@ -1,0 +1,24 @@
+---
+title: Catalog
+description: Find datasets and models, then pin a hit into a hash-checked provenance record.
+---
+
+> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+
+
+```text
+corpusforge search QUERY [--source hf|kaggle|nvidia|pirateface|schemaorg|all] [--kind dataset|model] [--limit N] [--json]
+                         [--pages FILE] [--enrich] [--no-cache] [--cache-ttl SECONDS]
+corpusforge show ID [--json]
+corpusforge resolve ID [--revision SHA] --out sources.json
+corpusforge fetch ID --file PATH --out FILE [--revision SHA] [--max-bytes N] [--allow-unverified]
+corpusforge open-url QUERY
+```
+
+`search` defaults to `--source all` (Hugging Face, NVIDIA, Kaggle, pirateface; plus schema.org when `--pages` is given) and to datasets. `--limit` is per source. A provider that cannot answer prints its error on stderr and the others still run; the command fails only when every provider asked failed, and an error is never turned into an empty list. A model-only provider sits out a dataset search with a note.
+
+`show` takes `hf:owner/name`, `hf:models/owner/name`, `kaggle:owner/slug`, `ngc:org/team/name`, `pirateface:owner/name`. `resolve` (Hugging Face only) writes the pinned record to `sources.json`, which `compile`, `slice` and `audit` consume with `--sources`. `fetch` downloads one file, verified and resumable. `open-url` prints a Google Dataset Search URL for a human, because that service has no API.
+
+The record is canonical JSON (keys sorted, no whitespace), one object per result. Unknown fields stay `null` or an empty list: nothing is invented, and a value a source does not state is never defaulted to 0 or `false`. Fields include `schema`, `source`, `id`, `kind`, `title`, `description` (cut to 2000 characters), `url` and `licence` (`{raw, spdx, class}` where class is `open`, `restricted`, `noncommercial` or `unknown`).
+
+What the catalog deliberately does not do: scrape a site's HTML search UI, download torrents, or bypass a gate. A gated Hugging Face repo is reported as gated and refused without a token, and a 401/403 from the hub stops the command.

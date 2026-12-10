@@ -1,0 +1,21 @@
+---
+title: Workflow
+description: The order the stages run in, from a source tree to an audited corpus and its AI-BOM.
+---
+
+> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+
+
+The stages compose in one direction. A typical run:
+
+1. **Extract** documents to text: `corpusforge extract` (PDF native, non-PDF through `extract4llm`).
+2. **Scan and redact** the text: `corpusforge scan <path>` fails the run on a secret, `corpusforge redact <in> -o <out>` replaces every span.
+3. **Tag** the ontology: `corpusforge ontology`.
+4. **Build the corpus**: `corpusforge corpus <in> <out>` chunks, dedups, near-dedups, filters and keeps a coreset.
+5. **Compile** canonical records: `corpusforge compile <records.jsonl> <outdir>`.
+6. **Audit** the compiled directory: `corpusforge audit all <outdir>` and `corpusforge prefs-audit <outdir>`.
+7. **Generate the AI-BOM**: `corpusforge aibom -o <file>`.
+
+`corpusforge pipeline <src> <out>` runs extract, scan, redact, corpus and AI-BOM end to end.
+
+The pages under [Pipeline](/pipeline/overview) describe each stage and its options, and [Audits](/reference/audits) covers the gates.
