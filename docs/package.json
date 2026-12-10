@@ -1,0 +1,16 @@
+{
+  "name": "corpusforge-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "blume dev",
+    "build": "blume build && node checks/run.mjs",
+    "test": "node --test checks/*.test.mjs"
+  },
+  "dependencies": {
+    "blume": "^2.2.6"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.2"
+  }
+}

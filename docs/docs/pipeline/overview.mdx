@@ -1,0 +1,47 @@
+---
+title: Stages
+description: Extract, ontology, AI-BOM, and the pipeline command that chains the stages.
+---
+
+> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+
+
+## Extract
+
+```text
+corpusforge extract <args…>
+```
+
+PDF goes native (`webfold::document::convert_bytes` to `superdocuments::pdf`). Non-PDF falls through to the `webfold source` dispatch once the W1–W7 migration lands; until then it shells out to the `extract4llm` CLI, which is named plainly rather than hidden.
+
+## Ontology
+
+```text
+corpusforge ontology <args…>
+```
+
+Arguments pass through to the ontology tagger. It is an orchestrated stage, not a native one.
+
+## AI-BOM
+
+```text
+corpusforge aibom [-o out]
+```
+
+Generates the AI-BOM / SBOM for the pipeline, again by orchestrating the existing generator.
+
+## The whole pipeline
+
+```text
+corpusforge pipeline <src> <out>
+```
+
+Runs extract → scan → redact → corpus → AI-BOM end to end. Use the individual stages when you need to inspect or gate between them.
+
+## Adapt
+
+```text
+corpusforge adapt <trace-dir-or-file> <out.jsonl> --kind K --name N [--input-field F]
+```
+
+Turns Auto trace JSONL into governed witness rows for training. It selects one span kind and name, optionally reads one top-level input field, redacts text and output labels, drops repeated inputs with conflicting labels, assigns stable class ids, and writes JSONL rows with `text`, `class`, `label`, `kind`, `name` and `trace_id`.

@@ -1,0 +1,45 @@
+---
+title: Compiler
+description: Canonical records in, six lineage-carrying views and a manifest out.
+---
+
+> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+
+
+```text
+corpusforge compile records.jsonl out/ [--ratios 90:5:5] [--seed S] [--commit SHA] [--seal] [--sources FILE]
+```
+
+```text
+out/records.jsonl          the records, with splits assigned, one canonical JSON object per line
+out/views/raw_lm.jsonl     linked.jsonl  trajectories.jsonl  instruction.jsonl  preferences.jsonl  tasks.jsonl
+out/manifest.json          hashes, counts, split config, tokenizer, toolchain digests, data_manifest_hash
+out/lineage.json           data_manifest_sha256, tokenizer_sha256, commit, toolchain_digest
+```
+
+The library entry points are `compiler::build::compile` and `compiler::views::compile_views` (`src/compiler/`).
+
+## The canonical record
+
+One JSON object per line, canonical form: keys sorted by byte order, no whitespace, one string-escape form, integers as integers. There is no serde, and the reader is strict - unknown fields, duplicate keys and missing fields are errors.
+
+| field | meaning |
+| --- | --- |
+| `schema` | `1` |
+| `artifact_id` | SHA-256 of the canonical record without `artifact_id` and `split` |
+| `artifact_type` | `document`, `spec`, `implementation`, `proof`, `test`, `instruction`, `completion`, `system_message`, `user_message`, `assistant_message`, `tool_call`, `tool_result`, `final_answer`, `preference`, `task` |
+| `source`, `repository`, `revision` | where it came from; recorded, never interpreted |
+| `licence` | a string, recorded and never interpreted |
+| `duplicate_family`, `project_family` | family labels the split is a function of |
+| `task_id`, `session_id` | a task and the session that worked on it |
+| `timestamp` | integer seconds; orders turns and feeds the temporal audit |
+| `parent_artifacts` | ids of records this one was derived from or answers |
+| `toolchain_digest` | digest of the toolchain that produced or checked it |
+| `verification` | `{status: verified / failed-as-repair-data / unknown, verifier_command, verifier_setting, spec_hash}` |
+| `quality_labels` | strings |
+| `split` | `train` / `validation` / `test`, assigned by the compiler |
+| `raw_content_hash` | SHA-256 of the content as first received |
+| `transformation_history` | steps `{tool, version, before, after}` |
+| `content` | the text |
+
+The split is a function of the duplicate/project family, so every descendant of an artifact lands in its root's split. Failed proofs and compiler errors are kept as repair data with their outcome.

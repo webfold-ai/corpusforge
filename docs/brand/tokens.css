@@ -1,0 +1,105 @@
+/* Copied from webfold-ai/webfold-website brand/tokens.css (the Webfold design tokens).
+   Source of truth for webfold.ai; kept here so this site reads the same neutral ramp.
+   Strictly monochrome: every colour is a neutral (R = G = B). To re-colour, change --accent only. */
+
+/* Webfold design tokens. Strictly monochrome: every colour here is a neutral (R = G = B).
+   Copy this file as-is. Source of truth for webfold.ai and auth.webfold.ai. Spec: DESIGN.md.
+   Checked by tools/brand-check (neutrality + WCAG AA). To re-colour a surface, change --accent only. */
+
+:root {
+  /* Neutral ramp: black, gray, silver, white. Never add a hue. */
+  --gray-0: #ffffff;
+  --gray-50: #fafafa;
+  --gray-100: #f0f0f0;
+  --gray-200: #e0e0e0;
+  --gray-300: #c4c4c4; /* silver */
+  --gray-400: #a3a3a3;
+  --gray-500: #858585;
+  --gray-600: #666666;
+  --gray-700: #4d4d4d;
+  --gray-800: #333333;
+  --gray-850: #262626;
+  --gray-900: #171717;
+  --gray-950: #0a0a0a;
+  --gray-1000: #000000;
+
+  /* Semantic tokens, light (default). */
+  --bg: var(--gray-50);
+  --surface: var(--gray-0);
+  --surface-2: var(--gray-100);
+  --line: var(--gray-200);        /* hairlines, decoration */
+  --line-strong: var(--gray-500); /* control borders, 3:1 on --bg and --surface */
+  --text: var(--gray-950);
+  --text-dim: var(--gray-700);
+  --accent: var(--gray-900);      /* neutral by default; swap this one variable per surface */
+  --on-accent: var(--gray-50);
+  --focus: var(--gray-1000);
+
+  /* Type */
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --step--1: clamp(0.875rem, 0.85rem + 0.1vw, 0.9375rem);
+  --step-0: clamp(1rem, 0.97rem + 0.15vw, 1.0625rem);
+  --step-1: clamp(1.25rem, 1.15rem + 0.45vw, 1.5rem);
+  --step-2: clamp(1.563rem, 1.35rem + 1vw, 2.125rem);
+  --step-3: clamp(1.95rem, 1.5rem + 2vw, 3rem);
+  --step-4: clamp(2.44rem, 1.6rem + 3.8vw, 4.5rem);
+  --step-5: clamp(2.5rem, 1.5rem + 3.6vw, 4.5rem);
+
+  /* Space (4px base) */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+  --space-9: 6rem;
+  --space-10: 8rem;
+
+  /* Shape: the mark is faceted, so corners are sharp. */
+  --radius: 0;
+  --radius-sm: 2px;
+  --stroke: 1px;
+  --stroke-bold: 2px;
+
+  /* Motion: the stoop (fast in, soft landing). */
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur-1: 120ms;
+  --dur-2: 220ms;
+  --dur-3: 420ms;
+  --wf-throbber-dur: 2.04s; /* the source loop: 12 frames x 170 ms */
+
+  color-scheme: light dark;
+}
+
+/* Dark: follows the system unless the page sets data-theme. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: var(--gray-950);
+    --surface: var(--gray-900);
+    --surface-2: var(--gray-850);
+    --line: var(--gray-800);
+    --line-strong: var(--gray-500);
+    --text: var(--gray-50);
+    --text-dim: var(--gray-400);
+    --accent: var(--gray-50);
+    --on-accent: var(--gray-950);
+    --focus: var(--gray-0);
+  }
+}
+:root[data-theme="dark"] {
+  --bg: var(--gray-950);
+  --surface: var(--gray-900);
+  --surface-2: var(--gray-850);
+  --line: var(--gray-800);
+  --line-strong: var(--gray-500);
+  --text: var(--gray-50);
+  --text-dim: var(--gray-400);
+  --accent: var(--gray-50);
+  --on-accent: var(--gray-950);
+  --focus: var(--gray-0);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }

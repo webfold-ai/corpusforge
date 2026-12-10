@@ -1,0 +1,55 @@
+---
+title: corpusforge
+description: "One CLI for the corpus-governance pipeline: extract, scan and redact, ontology, corpus, compile, audit, and an AI-BOM."
+---
+
+> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+
+
+corpusforge is a Rust command-line tool for turning raw sources into a governed training corpus. Each stage is a subcommand, and each stage writes files the next one can read:
+
+```text
+extract → scan/redact → ontology → corpus → compile → audit → AI-BOM
+```
+
+`scan` and `redact` are native and offline: they link `pii-core` from [terredactal](https://github.com/webfold-ai/terredactal), with the deterministic regex/checksum detectors, secret detectors and an operator identity denylist (NER off). PDF extraction, chunking, dedup, coreset selection and Auto-trace adaptation are native library calls. Non-PDF extraction, ontology tagging and the AI-BOM still orchestrate external tools.
+
+This is research code: `publish = false`, no stability or compatibility guarantee, and results have not been peer reviewed.
+
+<CardGroup cols={2}>
+  <Card title="Get started" href="/getting-started/overview" icon="rocket">
+    The pipeline, and what each stage reads and writes.
+  </Card>
+  <Card title="Install and build" href="/getting-started/install" icon="download">
+    Cargo build, the optional features, and the dependency limit.
+  </Card>
+  <Card title="Pipeline" href="/pipeline/overview">
+    One page per stage, with its options.
+  </Card>
+  <Card title="CLI reference" href="/reference/cli" icon="terminal">
+    Every subcommand and its arguments.
+  </Card>
+  <Card title="Catalog" href="/reference/catalog" icon="database">
+    Searching datasets and models, and pinning a source.
+  </Card>
+  <Card title="Compiler and audits" href="/reference/compiler" icon="shield-check">
+    The six views, the manifest, and the data-quality gates.
+  </Card>
+</CardGroup>
+
+## The command surface
+
+```text
+corpusforge scan    <path>            find secrets + PII (offline); exit 2 if any found  (CI gate)
+corpusforge redact  <in> [-o out]     replace every detected span with [ENTITY_TYPE]
+corpusforge extract <args…>          PDF native; non-PDF → extract4llm
+corpusforge ontology <args…>         → the ontology tagger
+corpusforge corpus  <in> <out> [opts] chunk → dedup → near-dup → quality filters → coreset
+corpusforge compile <records.jsonl> <outdir> [--ratios 90:5:5] [--seal]
+corpusforge audit   <golden|tokenize|provenance|family-split|leakage|replay|truncation|synthetic|all> <outdir>
+corpusforge prefs-audit <outdir>      gate 6: SFT and preference data quality
+corpusforge aibom   [-o out]          → AI-BOM / SBOM generator
+corpusforge pipeline <src> <out>      extract → scan → redact → corpus → AIBOM, end to end
+```
+
+The full list, including the catalog and sharded-corpus commands, is in the [CLI reference](/reference/cli).

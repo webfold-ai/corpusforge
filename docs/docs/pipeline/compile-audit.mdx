@@ -1,0 +1,17 @@
+---
+title: Compile and audit
+description: Turning records into views and a manifest, then running the gates over the result.
+---
+
+> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+
+
+```text
+corpusforge compile <records.jsonl> <outdir> [--ratios 90:5:5] [--seed S] [--commit SHA] [--seal] [--sources FILE]
+corpusforge audit <name> <outdir> [--report FILE] [--allow-exec] [--benchmarks FILE]
+corpusforge prefs-audit <outdir> [--allow-exec]
+```
+
+`compile` writes `records.jsonl` with splits assigned, six views under `views/` (`raw_lm`, `linked`, `trajectories`, `instruction`, `preferences`, `tasks`), a `manifest.json` whose `data_manifest_hash` identifies the data, and `lineage.json`. `--seal` accepts loose JSONL and fills defaults, records an ingest step and computes ids. `--sources` takes a `resolve`d catalog record and pins its source, revision and licence into the lineage.
+
+The audits read that directory. Gate 1 (`audit`) has eight names plus `all`; gate 6 is `prefs-audit`. Both write a JSON report and exit 2 on FAIL. See the [compiler](/reference/compiler) and [audits](/reference/audits) references for what each one checks.

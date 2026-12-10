@@ -1,0 +1,39 @@
+---
+title: CLI
+description: Every corpusforge subcommand and the options it takes.
+---
+
+> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+
+
+```text
+corpusforge <COMMAND>
+```
+
+| command | form |
+|---|---|
+| `scan` | `scan <path> [--quiet] [--max-bytes N]` |
+| `redact` | `redact <input> [-o out]` (`-` reads stdin) |
+| `extract` | `extract <args…>` |
+| `ontology` | `ontology <args…>` |
+| `corpus` | `corpus <in> <out> [--target F] [--rank R] [--world-size W] [--chunk-bytes N] [--near-dup] [--remove-list F] [--shingle N] [--bands N] [--rows N] [--quality LIST]` |
+| `neardup-keys` | `neardup-keys <in> <prefix> --rank R --world-size W [--chunk-bytes N] [--shingle N] [--bands N] [--rows N]` |
+| `neardup-reduce` | `neardup-reduce <prefix> --world-size W` |
+| `tokenize` | `tokenize <in> <outdir> [--shard-tokens N] [--delimiter S]` |
+| `tokenize-verify` | `tokenize-verify <dir>` |
+| `adapt` | `adapt <in> <out> --kind K --name N [--input-field F] [--target F] [--max-bytes N]` |
+| `aibom` | `aibom [-o out]` |
+| `compile` | `compile <records> <outdir> [--seed S] [--ratios A:B:C] [--seal] [--commit SHA] [--sources FILE]` |
+| `audit` | `audit <name> <outdir> [--report FILE] [--allow-exec] [--benchmarks FILE] [--fixtures DIR] …` |
+| `prefs-audit` | `prefs-audit <dir> [--report FILE] [--threshold F] [--min-pairs N] [--allow-exec] [--timeout S] [--allow-judge-only] [--min-agreement F] [--min-kappa F] [--max-tradeoff F]` |
+| `pipeline` | `pipeline <src> <out>` |
+| `slice` | `slice <inspect\|extract\|build\|fixed\|neardup\|divergence> [flags]` (needs `--features slice`) |
+| `search`, `show`, `resolve`, `fetch`, `open-url` | see the [catalog](/reference/catalog) |
+
+Defaults worth knowing: `--chunk-bytes` is 1000, `--target` 0.0 (dedup only), `--world-size` 1, MinHash `--shingle` 5, `--bands` 14, `--rows` 8, `--ratios` `90:5:5`, and the compile seed is `corpusforge-split-v1`.
+
+Exit codes: `scan` exits 2 on a finding, and the audits exit 2 on FAIL (1 when the report could not be written). The other stages exit non-zero on an error.
+
+## The documented synopsis, not captured output
+
+The command surface on this site is taken from the crate's own source and documentation. The binary was not run to produce these pages: not run: the crate does not build from its lockfile (Ptyktos pins). `Cargo.toml` pins `hashtrinity` and `guardfold` to revisions on the old `Ptyktos` org, now `webfold-ai`, and the fetch cannot resolve them (see [install](/getting-started/install)). Nothing here is pasted terminal output.

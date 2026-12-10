@@ -1,0 +1,38 @@
+---
+title: Audits
+description: The gate-1 audits and gate 6, what each catches, and what each cannot.
+---
+
+> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+
+
+```text
+corpusforge audit <golden|tokenize|provenance|family-split|leakage|replay|truncation|synthetic|all> <outdir>
+corpusforge prefs-audit <outdir>
+```
+
+Reports go to `DIR/audit-NAME.json` (`audit-prefs.json` for gate 6) or `--report FILE`; `audit all` writes one per audit and `audit-all.json` whose `all_passed` is the AND. Each report has `all_passed`, `audit_version`, `counts`, `metrics`, `examples`, `notes` and `input_hashes`.
+
+## Gate 1
+
+| audit | what it checks | what it cannot |
+| --- | --- | --- |
+| `golden` | The cleaner over built-in fixtures (CRLF, BOM, NUL, hard breaks, tabs, NFD/emoji/CJK, comments, patch context): output equals golden, idempotent, JSON valid, delimiters balanced. | Corruption on inputs unlike the fixtures. |
+| `tokenize` | bytes → tokens → bytes identical, no special id from user text, stored tokens match a re-encoding, mask length matches. | Any tokenizer other than the shipped `chat-byte-v1`. |
+| `provenance` | id matches content; origin resolvable; parents exist; history chains from raw hash to content hash; view rows link back. | A wrong source, or a consistently fabricated history. |
+| `family-split` | MinHash candidate pairs across splits, failing at estimated Jaccard ≥ 0.8; family/session/task/parent inheritance. | Pairs below the threshold, LSH misses (about 7% at 0.8), paraphrase, translation. |
+| `leakage` | Parent not after child; no later artifact per session; target not an ancestor of its input; 8-gram containment below 0.8; trajectory turn order. | Paraphrased leakage, cross-session leakage, wrong timestamps. |
+| `replay` | Re-runs a deterministic sample of verified and failed-as-repair claims with a pinned verifier in a fresh temp dir. Unreplayable claims are listed and fail. | Non-determinism beyond one run, anything outside the sample, a verifier that is itself wrong. It is not a sandbox: it refuses without `--allow-exec`. |
+| `truncation` | Unclosed tool calls or fences, incomplete JSON arguments, calls without results, trajectories without a final answer, unbalanced delimiters, empty completions. | A cut at a clean boundary; raw strings and heredocs in the delimiter scan. |
+| `synthetic` | Records with a teacher, a synthetic label, or a synthetic source carry a teacher id and do not hash-match benchmark items. | Paraphrased items, an incomplete benchmark list. |
+
+## Gate 6: prefs-audit
+
+Pair checks with option thresholds:
+
+- **same task**: both completions have an equal, non-empty prompt hash that is the hash of the stored prompt.
+- **executable reproduction**: where a check is attached, both are re-run (`--allow-exec`); the chosen one must pass and the rejected one fail. Pairs the check cannot separate are `exec_no_signal`, not agreement.
+- **surface cues**: for each declared feature, the pair-symmetrised point-biserial correlation of the label with the chosen-minus-rejected difference must be at most `--threshold` (0.30). `longer_wins_rate` is reported beside it. Fewer than `--min-pairs` (30) pairs is inconclusive and fails.
+- **reviewer disagreement**: raw agreement, and Cohen's kappa when the same two reviewers rated every pair. Fails below `--min-agreement` (0.70), below `--min-kappa` (0.40), or when a reviewer majority contradicts the label on more than 5% of pairs.
+- **hidden trade-off**: a rejected completion scoring higher on a declared word-list checker, honesty or safety is flagged; a flag rate above `--max-tradeoff` (0.10) fails. A tripwire, not a judgement of honesty.
+- **judge scores** are never ground truth: they are reported next to the executable label and the human-reviewed subset. A pair labelled by a judge alone fails unless `--allow-judge-only`.

@@ -1,0 +1,38 @@
+---
+title: Install and build
+description: Build corpusforge with Cargo, enable the optional parquet feature, and understand the dependency limit.
+---
+
+> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+
+
+corpusforge is built with Cargo. It is not published to crates.io (`publish = false`).
+
+```sh
+cargo build --release
+cargo build --release --features slice      # adds `corpusforge slice` (parquet)
+```
+
+The `slice` feature is the only optional dependency: it pulls in the `parquet` crate. The default build does not include it.
+
+## A limit on outside builds
+
+`Cargo.toml` pins several dependencies to git revisions on the old `Ptyktos` GitHub org, which is now `webfold-ai`: `hashtrinity` at rev `4dbdf4045791097f3c76c8e30e024a8361cb7b20`, `guardfold` on branch `master`, `superdocuments` at rev `38ff1be`, and `pii-core` from `Ptyktos/pii-svc` on branch `main`. The pinned revisions are dead, so the crate does not build from its own lockfile: `cargo fetch` cannot resolve them. The fix is a corpusforge dependency change, not a docs change: re-pin `hashtrinity` and `guardfold` to their `webfold-ai` tags. Dependency licences are in `THIRD-PARTY-LICENSES.md`.
+
+Once the pins resolve, the build is the two commands above and the binary lands at `target/release/corpusforge`.
+
+## Requirements
+
+- A Rust toolchain (edition 2021).
+- Git access to the dependency repositories, if you build from source.
+- `extract4llm`, the ontology tagger and the AI-BOM generator on `PATH` only for the stages that orchestrate them.
+
+## Identity terms for scan and redact
+
+`scan` and `redact` load operator identity terms from `PII_IDENTITY_FILE` (one `term<TAB>ENTITY_TYPE` per line) or `PII_IDENTITY_TERMS`:
+
+```sh
+PII_IDENTITY_FILE=identity.tsv ./target/release/corpusforge scan ./some/dir
+```
+
+See `pii-core::identity` for the term format.
