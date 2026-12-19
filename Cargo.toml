@@ -14,38 +14,41 @@ path = "src/main.rs"
 opt-level = 3
 
 [dependencies]
-# Git dependencies. These must resolve to the same revisions as webfold main so that the
-# hashtrinity `Table<K,V>` is the same SourceId across the graph (required for cross-crate
-# type equality).
-#
-# Update the pins in lockstep with webfold.
+# Git dependencies, pinned by SEMVER TAG on the webfold-ai org (never a commit
+# rev or a branch). apeiron must match the tag webfold main resolves: its
+# `map::hashtrinity::Table<K,V>` is the same SourceId across the graph
+# (required for cross-crate type equality). Update the pins in lockstep with
+# webfold.
 
 # webfold — the acquisition + chunking + sink layer. `chunk_markdown` and
 # `ChunkSeed` (re-exported from superdocuments-backed html_extract) replace
-# the dead chunkfold dep; the new `webfold sink` module (W1 migration) replaces
-# the archived extract4llm/iceberg-sink + auspublic-core JSONL/Parquet sinks.
-webfold         = { git = "https://github.com/webfold-ai/webfold",     branch = "main" }
+# the dead chunkfold dep; the `webfold sink` module replaces the archived
+# extract4llm/iceberg-sink + auspublic-core JSONL/Parquet sinks.
+webfold         = { git = "https://github.com/webfold-ai/webfold",        tag = "v0.2.1" }
 
 # superdocuments — the conversion substrate. Replaces the dead pdffold dep
 # for PDF text extraction (`superdocuments::pdf`), and is what webfold
 # delegates to internally for DOCX/PPTX/XLSX/XLSB/ODF/EPUB/RTF/CSV plus the
-# HTML → markdown path.
-superdocuments  = { git = "https://github.com/Ptyktos/superdocuments", rev = "38ff1be" }
+# HTML → markdown path. Same tag webfold main resolves.
+superdocuments  = { version = "0.10.1", git = "https://github.com/webfold-ai/superdocuments", tag = "v0.10.1" }
 
-# hashtrinity — the dedup/state substrate. `Table<K,V>` with the four merge
-# faces (set / map / count / graph); the count face is corpusforge's
-# exact-dedup primitive, the map face carries parse state. Lean-proved.
-hashtrinity     = { git = "https://github.com/Ptyktos/hashtrinity",    rev = "4dbdf4045791097f3c76c8e30e024a8361cb7b20" }
-
+# apeiron — the dedup/state substrate, which now carries the former
+# `hashtrinity` crate in-tree as `apeiron::map::hashtrinity`: `Table<K,V>` with
+# the four merge faces (set / map / count / graph), the exact-dedup primitive
+# and the parse-state map. Same tag webfold main resolves (one SourceId).
+apeiron         = { version = "0.2.0", git = "https://github.com/webfold-ai/apeiron", tag = "v0.2.0" }
 
 # guardfold — split-conformal admission + Jaccard sketch. The Jaccard-sketch
 # primitive is reused by `corpusforge corpus` for farthest-point coreset
 # selection (the dedup → coreset chain that follows exact-hash dedup).
-guardfold       = { git = "https://github.com/Ptyktos/guardfold",      branch = "master" }
+guardfold       = { version = "0.1.1", git = "https://github.com/webfold-ai/guardfold", tag = "v0.1.1" }
 
 # PII + secret detection/redaction (the scan/redact core): the `pii-core` crate from
-# the repository now named webfold-ai/terredactal (formerly pii-svc).
-pii-core = { git = "https://github.com/Ptyktos/pii-svc", branch = "main" }
+# webfold-ai/terredactal (formerly pii-svc). Its default `ner` feature downloads and
+# loads a GLiNER-PII ONNX model at first use; corpusforge keeps the deterministic
+# regex+checksum+identity sweep as the default (deterministic corpora, no model
+# download) and exposes NER behind its own `ner` feature.
+pii-core = { git = "https://github.com/webfold-ai/terredactal", tag = "v0.1.2", default-features = false }
 
 # CLI parsing — stdlib handles the rest (String-error Context trait + recursive
 # std::fs::read_dir walk; no anyhow, no serde_json, no walkdir).
@@ -57,3 +60,6 @@ parquet = { version = "60.1.0", optional = true, default-features = false, featu
 
 [features]
 slice = ["dep:parquet"]
+# Opt-in contextual NER pass (GLiNER-PII via pii-core/ner). Off by default: the
+# deterministic sweep is what the corpus tiers and tests are written against.
+ner = ["pii-core/ner"]

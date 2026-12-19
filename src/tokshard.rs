@@ -17,7 +17,7 @@
 //! The reader recomputes SHA-256 of a file before it returns any of its content, so a flipped byte in a `.bin` or
 //! `.idx` is an error, not silently wrong training data. The JSON is written and parsed here (flat, no serde).
 
-use hashtrinity::crypto::sha256;
+use apeiron::map::hashtrinity::crypto::sha256;
 use std::path::{Path, PathBuf};
 
 /// Tokenizer id recorded for [`ByteTokenizer`].

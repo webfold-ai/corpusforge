@@ -20,7 +20,7 @@
 //! No std collections and no external crates. Used by `corpusforge corpus --near-dup` and by the sharded two-stage
 //! commands (`neardup-keys`, `neardup-reduce`) below.
 
-use hashtrinity::Table;
+use apeiron::map::hashtrinity::Table;
 
 /// MinHash parameters. `shingle` is the word n-gram size, `bands * rows` is the signature length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

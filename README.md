@@ -55,11 +55,11 @@ cargo build --release --features slice      # adds `corpusforge slice` (parquet)
 PII_IDENTITY_FILE=identity.tsv ./target/release/corpusforge scan ./some/dir
 ```
 
-All dependencies are Cargo git dependencies (see `Cargo.toml`). **As of this audit several of them are in
-repositories that are not public** (`webfold-ai/webfold`, `webfold-ai/guardfold`, `webfold-ai/terredactal`
-(provides `pii-core`), `Ptyktos/hashtrinity` (archived, private) and `Ptyktos/kleis` (not found)), so an outside
-build fails until those are public or replaced. Dependency licences are in
-[`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md).
+All dependencies are Cargo git dependencies pinned by semver tag on the `webfold-ai` org (see
+`Cargo.toml`): `webfold`, `superdocuments`, `apeiron` (which now carries the former `hashtrinity`
+crate in-tree as `apeiron::map::hashtrinity`), `guardfold` and `terredactal` (which provides
+`pii-core`). Several of those repositories are not public yet, so an outside build still needs
+access to them. Dependency licences are in [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md).
 
 ## Sharded corpus runs
 

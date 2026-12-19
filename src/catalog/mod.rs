@@ -20,7 +20,7 @@ pub mod record;
 pub mod resolve;
 pub mod schemaorg;
 
-use hashtrinity::crypto::Sha256;
+use apeiron::map::hashtrinity::crypto::Sha256;
 
 pub use record::{
     classify_licence, Access, DatasetRecord, FileEntry, Gate, Kind, LicClass, Licence, Provenance,

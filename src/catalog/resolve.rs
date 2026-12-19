@@ -10,7 +10,7 @@ use super::hf::{self, HuggingFace};
 use super::record::{DatasetRecord, Kind};
 use super::{hex, Res};
 use crate::compiler::json::Json;
-use hashtrinity::crypto::Sha256;
+use apeiron::map::hashtrinity::crypto::Sha256;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
