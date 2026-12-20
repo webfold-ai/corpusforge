@@ -17,7 +17,7 @@
 //! corpusforge compile <records.jsonl> <outdir> [--seal]           canonical records → six views + manifest.json
 //! corpusforge audit   <name> <outdir> [opts]                      gate 1: golden, tokenize, provenance, family-split, leakage, replay, truncation, synthetic, all
 //! corpusforge prefs-audit <outdir> [opts]                         gate 6: SFT and preference data quality
-//! corpusforge aibom   [-o out]          → AI-BOM / SBOM generator
+//! corpusforge aibom   [-i in] [-o out]  → AI-BOM / SBOM generator
 //! corpusforge pipeline <src> <out>      extract → scan → redact → corpus → aibom, end to end
 //! corpusforge search QUERY [--source hf|kaggle|nvidia|pirateface|schemaorg|all] [--kind dataset|model] [--limit N] [--json]   catalog search (docs/CATALOG.md)
 //! corpusforge show ID [--json]          one catalog record
@@ -182,6 +182,9 @@ enum Cmd {
     },
     /// Generate the AI-BOM / SBOM for the pipeline.
     Aibom {
+        /// The dataset or directory the BOM describes (passed to the generator as `--input`).
+        #[arg(short, long)]
+        input: Option<PathBuf>,
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
@@ -700,6 +703,20 @@ fn run_pipeline(source: &str, out: &str) -> Result<()> {
     Ok(())
 }
 
+/// The generator argv: the script, the subject it describes, and where the BOM goes.
+fn aibom_args(input: Option<&std::path::Path>, out: Option<&std::path::Path>) -> Vec<String> {
+    let mut a = vec!["generate_bom.py".to_string()];
+    if let Some(i) = input {
+        a.push("--input".into());
+        a.push(i.display().to_string());
+    }
+    if let Some(p) = out {
+        a.push("--out".into());
+        a.push(p.display().to_string());
+    }
+    a
+}
+
 fn main() -> ExitCode {
     // `slice` takes its own flags, so it is dispatched before clap sees the arguments.
     if std::env::args().nth(1).as_deref() == Some("slice") {
@@ -798,12 +815,8 @@ fn main() -> ExitCode {
                 .with_context(|| format!("--target {target} is not a number"))?;
             run_adapt(&input, &out, kind, name, input_field, target, max_bytes).map(|()| false)
         }
-        Cmd::Aibom { out } => {
-            let mut a = vec!["generate_bom.py".to_string()];
-            if let Some(p) = out {
-                a.push("--out".into());
-                a.push(p.display().to_string());
-            }
+        Cmd::Aibom { input, out } => {
+            let a = aibom_args(input.as_deref(), out.as_deref());
             orchestrate("aibom", "python3", &a).map(|()| false)
         }
         Cmd::Compile {
@@ -871,5 +884,29 @@ fn main() -> ExitCode {
             eprintln!("error: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod aibom_tests {
+    use super::aibom_args;
+    use std::path::Path;
+
+    #[test]
+    fn the_generator_argv_names_its_input_and_output() {
+        assert_eq!(
+            aibom_args(
+                Some(Path::new("/d/input.csv")),
+                Some(Path::new("/d/bom.json"))
+            ),
+            [
+                "generate_bom.py",
+                "--input",
+                "/d/input.csv",
+                "--out",
+                "/d/bom.json"
+            ]
+        );
+        assert_eq!(aibom_args(None, None), ["generate_bom.py"]);
     }
 }
