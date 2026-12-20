@@ -14,7 +14,7 @@ use super::record::{
 };
 use super::{classify_licence, iso8601, Res, SearchOpts, Source};
 use crate::compiler::json::Json;
-use hashtrinity::Table;
+use apeiron::map::hashtrinity::Table;
 use std::rc::Rc;
 
 /// The raw text of every `<script type="application/ld+json">` block, in document order.

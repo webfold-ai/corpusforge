@@ -27,7 +27,7 @@
 //! No std collections: sorting and binary search over `Vec`s.
 
 use crate::minhash::{self, MinHashParams};
-use hashtrinity::crypto::sha256;
+use apeiron::map::hashtrinity::crypto::sha256;
 use parquet::file::reader::{FileReader, SerializedFileReader};
 use parquet::record::Field;
 use parquet::schema::types::Type;

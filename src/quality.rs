@@ -27,7 +27,7 @@
 //! No std collections: duplicate detection uses hashtrinity `Table<String, _>` with exact-key reads (`get_exact`),
 //! so a 64-bit coordinate collision cannot merge two different strings.
 
-use hashtrinity::Table;
+use apeiron::map::hashtrinity::Table;
 
 /// Outcome of one filter on one document.
 #[derive(Clone, Debug, PartialEq, Eq)]

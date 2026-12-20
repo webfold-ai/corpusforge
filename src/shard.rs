@@ -15,13 +15,13 @@
 //! Output order inside a rank is input order of first occurrences, so a run is deterministic and the union of all
 //! ranks' outputs is the same set a single-rank run keeps.
 
-use hashtrinity::Table;
+use apeiron::map::hashtrinity::Table;
 use std::path::{Path, PathBuf};
 
 /// First 128 bits of SHA-256 of the chunk text, big-endian.
 #[must_use]
 pub fn content_key(text: &str) -> u128 {
-    let d = hashtrinity::crypto::sha256(text.as_bytes());
+    let d = apeiron::map::hashtrinity::crypto::sha256(text.as_bytes());
     let mut b = [0u8; 16];
     b.copy_from_slice(&d[..16]);
     u128::from_be_bytes(b)

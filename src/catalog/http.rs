@@ -7,7 +7,7 @@
 
 use super::{sha256_hex, url_encode, Res, USER_AGENT};
 use crate::compiler::json::Json;
-use hashtrinity::Table;
+use apeiron::map::hashtrinity::Table;
 use std::cell::RefCell;
 use std::io::Write;
 use std::path::PathBuf;

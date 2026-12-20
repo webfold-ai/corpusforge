@@ -376,7 +376,7 @@ fn coreset_select_oracle(chunks: &[String], keep: usize) -> Vec<usize> {
 
 /// The dedup ledger for one corpus: presence + first-seen order.
 ///
-/// `hashtrinity::FreqMap` IS the count face (`HashTrinityCore.lean` `count_two`: inserting `1`
+/// `apeiron::map::hashtrinity::FreqMap` IS the count face (`HashTrinityCore.lean` `count_two`: inserting `1`
 /// twice at a key counts to `2`; `merge_BU = (· + ·)`). Membership is therefore `count > 0`,
 /// not "search the list" — one group-probe control word, O(1), regardless of how many chunks
 /// have been folded in before. `Vec::contains` on the kept texts was O(n) per chunk, so the
@@ -390,7 +390,7 @@ fn coreset_select_oracle(chunks: &[String], keep: usize) -> Vec<usize> {
 /// the O(1) membership test. Order is preserved because `streaming_order_free` gives
 /// order-freedom of the KEY, not of the materialized row order the report returns.
 pub struct DedupLedger {
-    seen: hashtrinity::FreqMap<String, i64>,
+    seen: apeiron::map::hashtrinity::FreqMap<String, i64>,
     ordered: Vec<String>,
 }
 
@@ -399,7 +399,7 @@ impl DedupLedger {
     #[must_use]
     pub fn with_capacity(cap: usize) -> Self {
         Self {
-            seen: hashtrinity::FreqMap::with_capacity(cap.max(16)),
+            seen: apeiron::map::hashtrinity::FreqMap::with_capacity(cap.max(16)),
             ordered: Vec::with_capacity(cap.min(1 << 20)),
         }
     }

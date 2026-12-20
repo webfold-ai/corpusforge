@@ -22,7 +22,7 @@ pub mod record;
 pub mod split;
 pub mod views;
 
-use hashtrinity::Table;
+use apeiron::map::hashtrinity::Table;
 
 /// String-keyed map over a hashtrinity table. Reads confirm the full 128-bit key.
 pub struct KeyMap<V> {
