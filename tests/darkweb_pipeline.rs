@@ -5,7 +5,7 @@
 //!
 //! These complement `darkweb_fixtures.rs` (which exercises the PII /
 //! secret gate and the redaction step). Together they cover the
-//! corpus-governance surface end-to-end except for the `sangsec-scan`
+//! corpus-governance surface end-to-end except for the `talon-scan`
 //! step, which is exercised by the shell smoke test under
 //! pipelines/fixtures/darkweb/smoke.sh.
 //!

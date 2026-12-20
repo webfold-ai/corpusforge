@@ -3,15 +3,15 @@
 //! These tests use corpusforge's library API (`scan` + `redact`) directly on
 //! the synthetic fixtures under `pipelines/fixtures/darkweb/md/`. They are
 //! faster than the shell smoke test (`pipelines/fixtures/darkweb/smoke.sh`)
-//! because they don't shell out to sangsec-scan.
+//! because they don't shell out to talon-scan.
 //!
 //! Per webfold-bench/peer-lanes/CTI-LANE.md §1 hard-boundary rules: every
 //! fixture is synthetic, every secret is generated-fake-invalid, every
 //! victim name is invented under `example.*` domains.
 //!
 //! These tests focus on corpusforge's own contract (PII / secret
-//! detection + redaction); the sangsec rule pack layer is exercised by the
-//! shell smoke test once `sangsec-scan --rules rules/darkweb` is on PATH.
+//! detection + redaction); the talon rule pack layer is exercised by the
+//! shell smoke test once `talon-scan --rules rules/darkweb` is on PATH.
 
 use corpusforge::{is_textlike, offline_engine, redact, scan, ScanReport};
 use std::path::{Path, PathBuf};
@@ -77,7 +77,7 @@ fn scan_gate_passes_on_wallet_only_fixture() {
     let path = fixtures_md().join("post-with-wallet.md");
     let report: ScanReport = scan(&path, 8 * 1024 * 1024).expect("scan");
     // Invented names, BTC/XMR/ETH addresses. pii-core's regex set doesn't
-    // match crypto addresses (that's the sangsec rule pack's job), so
+    // match crypto addresses (that's the talon rule pack's job), so
     // corpusforge scan should pass on this fixture.
     assert!(
         !report.any_found(),
@@ -124,7 +124,7 @@ fn scan_gate_passes_on_tarpit_fixture() {
 // `corpusforge::redact(text)` replaces every detected span with
 // `[ENTITY_TYPE]`. The credentials fixture's emails and FAKE_* tokens
 // MUST be replaced; the wallet fixture's crypto addresses are NOT in
-// pii-core's vocabulary, so they remain unchanged (those are sangsec's job).
+// pii-core's vocabulary, so they remain unchanged (those are talon's job).
 
 #[test]
 fn redact_replaces_emails_in_credentials_fixture() {
@@ -170,7 +170,7 @@ fn redact_replaces_password_shaped_tokens() {
 #[test]
 fn redact_leaves_crypto_addresses_intact() {
     // The wallet fixture has BTC/XMR/ETH addresses. pii-core's regex set
-    // doesn't match those (crypto-address detection is sangsec's job via
+    // doesn't match those (crypto-address detection is talon's job via
     // rules/darkweb/iocs-crypto.yar). corpusforge redact therefore leaves
     // them in place — that's the expected tier separation.
     let original = std::fs::read_to_string(fixtures_md().join("post-with-wallet.md"))
@@ -180,7 +180,7 @@ fn redact_leaves_crypto_addresses_intact() {
         result
             .redacted_text
             .contains("bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh"),
-        "redact must leave BTC addresses intact (sangsec owns those):\n{}",
+        "redact must leave BTC addresses intact (talon owns those):\n{}",
         result.redacted_text,
     );
     assert!(
@@ -194,7 +194,7 @@ fn redact_leaves_crypto_addresses_intact() {
 
 #[test]
 fn redact_leaves_onion_addresses_intact() {
-    // Onion addresses are not in pii-core's vocabulary; sangsec's
+    // Onion addresses are not in pii-core's vocabulary; talon's
     // iocs-onion.yar is the detector. corpusforge redact leaves them.
     let original = std::fs::read_to_string(fixtures_md().join("onion-listing.md"))
         .expect("read onion listing fixture");
@@ -231,7 +231,7 @@ fn fixtures_dir_skips_known_binary_extensions() {
 fn smoke_test_script_is_executable_marker_present() {
     // The shell smoke test is at:
     //   pipelines/fixtures/darkweb/smoke.sh
-    // It depends on `sangsec-scan` and `jq` being on PATH; CI doesn't run
+    // It depends on `talon-scan` and `jq` being on PATH; CI doesn't run
     // it directly. This test is the in-Rust counterpart and is enough to
     // catch regressions in corpusforge's own scan/redact on the fixtures.
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

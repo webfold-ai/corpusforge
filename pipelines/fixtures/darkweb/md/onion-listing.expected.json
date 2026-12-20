@@ -1,5 +1,5 @@
 {
-  "_comment": "Expected sangsec rule firings for onion-listing.md. Smoke test reads this sidecar instead of scraping the fixture body.",
+  "_comment": "Expected talon rule firings for onion-listing.md. Smoke test reads this sidecar instead of scraping the fixture body.",
   "expect": {
     "must_fire": [
       "onion_v3_address"

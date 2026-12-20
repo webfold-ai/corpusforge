@@ -4,14 +4,14 @@ End-to-end orchestration scripts that wire named binaries into a complete
 data-lifecycle flow. Each pipeline:
 
 - is a single shell script — `pipeline.sh` (no Python glue, no DAG engine)
-- calls only named binaries (`webfold`, `sangsec-scan`, `corpusforge`)
-- requires `sangsec-scan` and its rule pack, which come from `webfold-ai/sangsec` (public) and are not part of this repository
+- calls only named binaries (`webfold`, `talon-scan`, `corpusforge`)
+- requires `talon-scan` and its rule pack, which come from `webfold-ai/talon` (public) and are not part of this repository
 - fails loud at the first gate; no silent tier skipping
 - writes a capture-manifest.json with TLP marking, retention, and tier paths
 
 | Script             | Tiers                                                                                          |
 |--------------------|------------------------------------------------------------------------------------------------|
-| `darkweb.sh`       | Webfold(Tor) → corpusforge scan (gate) → sangsec-scan (IOC) → corpusforge redact → adapt → aibom |
+| `darkweb.sh`       | Webfold(Tor) → corpusforge scan (gate) → talon-scan (IOC) → corpusforge redact → adapt → aibom |
 
 ## Quick start
 
@@ -33,14 +33,14 @@ Each tier boundary is its own gate:
 |-----------------------------------|-----------------------------------------|--------------|
 | raw → analyst (md)                 | `corpusforge scan` (PII/secret)         | 2            |
 | analyst → training (md_redacted)  | `corpusforge redact` (span replacement) | implicit (non-zero write count) |
-| IoC extraction                    | `sangsec-scan --rules $WF_DARKWEB_RULES` | JSONL emit only |
-| STIX 2.1 export                   | `sangsec-scan --stix`                   | JSON emit only |
+| IoC extraction                    | `talon-scan --rules $WF_DARKWEB_RULES` | JSONL emit only |
+| STIX 2.1 export                   | `talon-scan --stix`                   | JSON emit only |
 | Auto-trace → witness rows         | `corpusforge adapt`                     | JSONL emit only |
 
 `corpusforge redact` never fails with exit 2 — its span-replacement is a
 positive operation. But the `semgrep` rule pack
-`sangsec/rules/darkweb/semgrep/darkweb-pii-redact.yml` will fire if a
-sangsec span survives the redact step, which the runbook treats as a
+`talon/rules/darkweb/semgrep/darkweb-pii-redact.yml` will fire if a
+talon span survives the redact step, which the runbook treats as a
 hard fail.
 
 ## Adding a new pipeline

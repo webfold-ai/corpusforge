@@ -36,7 +36,7 @@ Synthetic fixture for `corpusforge/pipelines/darkweb.sh`.
 
 ## What this fixture exercises
 
-| Sangsec rule | Hits? |
+| Talon rule | Hits? |
 |---|---|
 | `crypto_*` | no |
 | `email_*` | no (no email-shaped address; the contact is `*.onion`) |

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # pipelines/fixtures/darkweb/smoke.sh
 #
-# Smoke test for the dark-web fixture set. Drives `sangsec-scan` against
+# Smoke test for the dark-web fixture set. Drives `talon-scan` against
 # each fixture and asserts the expected rule firings, exercising:
-#   - `sangsec::stix` (via `--stix` flag when available)
+#   - `talon::stix` (via `--stix` flag when available)
 #   - the `crypto_*`, `email_*`, `onion_*`, `domain_*` YARA rules
 #   - the `tarpit-*` YARA rule
 #   - the `darkweb-ransomware-claim-v1` Sigma rule
@@ -15,7 +15,7 @@
 # collection happens at any point in this smoke test.
 #
 # Requires:
-#   - `sangsec-scan` on PATH (cargo install --path /home/ctown/projects/sangsec)
+#   - `talon-scan` on PATH (cargo install --path /home/ctown/projects/talon)
 #   - `corpusforge` on PATH
 #   - `jq` on PATH
 #   - the rules dir at ../../rules/darkweb relative to this script
@@ -29,11 +29,11 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FIXTURES_DIR="$SCRIPT_DIR"
-RULES_DIR="$(cd "$SCRIPT_DIR/../../.." && pwd)/sangsec/rules/darkweb"
+RULES_DIR="$(cd "$SCRIPT_DIR/../../.." && pwd)/talon/rules/darkweb"
 
 # ── soft-skip if tooling is missing ────────────────────────────────────────
 skip=0
-for tool in sangsec-scan jq; do
+for tool in talon-scan jq; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "smoke: SKIP — $tool not on PATH" >&2
         skip=1
@@ -41,12 +41,12 @@ for tool in sangsec-scan jq; do
 done
 
 if [[ ! -d "$RULES_DIR" ]]; then
-    echo "smoke: SKIP — sangsec rules dir not found at $RULES_DIR" >&2
+    echo "smoke: SKIP — talon rules dir not found at $RULES_DIR" >&2
     skip=1
 fi
 
 if [[ "$skip" -ne 0 ]]; then
-    echo "smoke: skipping; install sangsec and corpusforge to enable" >&2
+    echo "smoke: skipping; install talon and corpusforge to enable" >&2
     exit 2
 fi
 
@@ -57,7 +57,7 @@ scan_one() {
     local label="$1" path="$2" expected_rules_var="$3"
     local -a expected=("${!expected_rules_var}")
     local out
-    out=$(sangsec-scan "$path" --rules "$RULES_DIR" 2>/dev/null || true)
+    out=$(talon-scan "$path" --rules "$RULES_DIR" 2>/dev/null || true)
     local actual
     actual=$(printf '%s' "$out" | jq -r '.rule' 2>/dev/null | sort -u)
     local missing=()
@@ -76,7 +76,7 @@ scan_one() {
 }
 
 # ── per-fixture expectations ──────────────────────────────────────────────
-echo "smoke: sangsec-scan against dark-web fixtures"
+echo "smoke: talon-scan against dark-web fixtures"
 echo "      rules dir: $RULES_DIR"
 
 expected_wallet=(
