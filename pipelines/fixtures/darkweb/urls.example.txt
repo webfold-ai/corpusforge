@@ -14,7 +14,7 @@
 # fleet-daemon's seed-list probe results.
 
 # Synthetic post with crypto wallet IOCs (corpusforge pipeline will run
-# corpusforge scan → sangsec-scan → corpusforge redact → corpusforge aibom).
+# corpusforge scan → talon-scan → corpusforge redact → corpusforge aibom).
 file://./pipelines/fixtures/darkweb/md/post-with-wallet.md
 
 # Synthetic post with email + credential hint IOCs.

@@ -1,5 +1,5 @@
 {
-  "_comment": "Expected sangsec rule firings for post-with-wallet.md. Smoke test reads this sidecar instead of scraping the fixture body, so the fixture itself never mentions rule names (which would otherwise false-positive the rules themselves).",
+  "_comment": "Expected talon rule firings for post-with-wallet.md. Smoke test reads this sidecar instead of scraping the fixture body, so the fixture itself never mentions rule names (which would otherwise false-positive the rules themselves).",
   "expect": {
     "must_fire": [
       "crypto_btc_bech32_address",

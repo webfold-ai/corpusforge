@@ -6,15 +6,15 @@
 #
 #   1. Webfold scrape (TorFetcher)         →  .md
 #   2. corpusforge scan (PII/secret gate)  →  exit 2 on gate trip
-#   3. sangsec-scan     (IOC extraction)    →  .jsonl + STIX 2.1 bundle
+#   3. talon-scan     (IOC extraction)    →  .jsonl + STIX 2.1 bundle
 #   4. corpusforge redact                  →  .md_redacted
 #   5. corpusforge adapt  (analyst → LLM)  →  .jsonl witness rows
 #   6. corpusforge aibom                   →  provenance.json
 #
 # Required env (see darkweb.example.envrc):
 #   WF_DARKWEB_OUT       output root; per-run dir created under it
-#   WF_DARKWEB_RULES     sangsec/rules/darkweb  (YARA + Sigma + Semgrep)
-#   WF_DARKWEB_POLICY    sangsec/policies       (controls.tsv + policy.tsv)
+#   WF_DARKWEB_RULES     talon/rules/darkweb  (YARA + Sigma + Semgrep)
+#   WF_DARKWEB_POLICY    talon/policies       (controls.tsv + policy.tsv)
 #   WF_DARKWEB_IDENTITY  identity.tsv (pii-core format)
 #   WF_DARKWEB_TLP       default marking for captures (default AMBER)
 #   WF_DARKWEB_RETENTION retention days (default 30)
@@ -106,23 +106,23 @@ PII_IDENTITY_FILE="$WF_DARKWEB_IDENTITY" \
     corpusforge scan "$WF_DARKWEB_RUN/md" --quiet \
     || fail "corpusforge scan — PII gate tripped; halting before any cross-tier export"
 
-# ── 3. sangsec-scan (IOC extraction) ───────────────────────────────────────
-log "sangsec-scan: IOC extraction"
-sangsec-scan "$WF_DARKWEB_RUN/md" \
+# ── 3. talon-scan (IOC extraction) ───────────────────────────────────────
+log "talon-scan: IOC extraction"
+talon-scan "$WF_DARKWEB_RUN/md" \
     --rules "$WF_DARKWEB_RULES" \
     > "$WF_DARKWEB_RUN/findings/darkweb.jsonl"
 
-# Optional STIX 2.1 emission (Tier 3 sangsec::stix module)
-sangsec-scan "$WF_DARKWEB_RUN/md" \
+# Optional STIX 2.1 emission (Tier 3 talon::stix module)
+talon-scan "$WF_DARKWEB_RUN/md" \
     --rules "$WF_DARKWEB_RULES" \
     --stix "$WF_DARKWEB_RUN/stix/darkweb-bundle.json" \
-    || log "sangsec-scan --stix unavailable (Tier 3 not landed yet) — STIX bundle skipped"
+    || log "talon-scan --stix unavailable (Tier 3 not landed yet) — STIX bundle skipped"
 
 # Optional compliance posture
 if [[ -f "$WF_DARKWEB_POLICY/controls.tsv" ]] && [[ -f "$WF_DARKWEB_POLICY/policy.tsv" ]]; then
     log "compliance: eval_compliance over darkweb controls + policy"
-    # sangsec exposes eval_compliance as a library function; the standalone CLI
-    # gate is `sangsec-scan --compliance <policy-dir>` once that flag lands.
+    # talon exposes eval_compliance as a library function; the standalone CLI
+    # gate is `talon-scan --compliance <policy-dir>` once that flag lands.
 fi
 
 # ── 4. corpusforge redact ─────────────────────────────────────────────────
