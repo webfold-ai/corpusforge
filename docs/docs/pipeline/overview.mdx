@@ -3,7 +3,68 @@ title: Stages
 description: Extract, ontology, AI-BOM, and the pipeline command that chains the stages.
 ---
 
-> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+```text
+$ corpusforge extract --help
+Extract documents → text. PDF goes native (`webfold::document::convert_bytes` → `superdocuments::pdf` under the hood — the Ptyktos conversion substrate); non-PDF falls through to the new `webfold source` dispatch once the W1–W7 migration lands. Until then it shells out to the `extract4llm` CLI for non-PDF sources (honestly named, not hidden)
+
+Usage: corpusforge extract [ARGS]...
+
+Arguments:
+  [ARGS]...  
+
+Options:
+  -h, --help  Print help
+
+$ corpusforge ontology --help
+Tag chunks against the ontology (passes args through to the ontology tool)
+
+Usage: corpusforge ontology [ARGS]...
+
+Arguments:
+  [ARGS]...  
+
+Options:
+  -h, --help  Print help
+
+$ corpusforge aibom --help
+Generate the AI-BOM / SBOM for the pipeline
+
+Usage: corpusforge aibom [OPTIONS]
+
+Options:
+  -i, --input <INPUT>  The dataset or directory the BOM describes (passed to the generator as `--input`)
+  -o, --out <OUT>      
+  -h, --help           Print help
+
+$ corpusforge pipeline --help
+extract → scan → redact → corpus → aibom, end to end
+
+Usage: corpusforge pipeline <SOURCE> <OUT>
+
+Arguments:
+  <SOURCE>  
+  <OUT>     
+
+Options:
+  -h, --help  Print help
+
+$ corpusforge adapt --help
+Auto trace JSONL → governed witness rows for modelfold/autofold training. Selects one span kind/name, optionally reads one top-level input field, redacts text/output labels, drops divergent repeated inputs, assigns stable class ids, and writes JSONL rows containing `text` + `class` plus provenance
+
+Usage: corpusforge adapt [OPTIONS] --kind <KIND> --name <NAME> <INPUT> <OUT>
+
+Arguments:
+  <INPUT>  Auto JSONL trace file, or a directory of trace files
+  <OUT>    Output JSONL file
+
+Options:
+      --kind <KIND>                Span kind to select, e.g. `tool_call`, `model_call`, or `branch`
+      --name <NAME>                Span name to select inside that kind
+      --input-field <INPUT_FIELD>  Optional top-level input object field to use as witness text
+      --target <TARGET>            Coreset fraction of non-divergent rows to keep (0 = keep all) [default: 0.0]
+      --max-bytes <MAX_BYTES>      Max bytes to read per trace file (skip larger). Default 64 MiB [default: 67108864]
+  -h, --help                       Print help
+```
 
 
 ## Extract

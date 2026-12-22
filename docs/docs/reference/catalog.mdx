@@ -3,7 +3,38 @@ title: Catalog
 description: Find datasets and models, then pin a hit into a hash-checked provenance record.
 ---
 
-> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+```text
+$ corpusforge search --help
+corpusforge search QUERY [--source hf|kaggle|nvidia|pirateface|schemaorg|all] [--kind dataset|model] [--limit N] [--json]
+                        [--pages FILE] [--enrich] [--no-cache] [--cache-ttl SECONDS]
+
+Search dataset and model catalogs through their official APIs. --source all (default) asks Hugging Face, NVIDIA (HF author nvidia and
+the NGC catalog), Kaggle and pirateface, plus schemaorg when --pages is given. --limit is per source. A provider that cannot answer
+(Kaggle without credentials, a network error) prints its error on stderr; it is never an empty list.
+  hf         Hugging Face API (HF_TOKEN honoured, never required)
+  kaggle     Kaggle API (KAGGLE_USERNAME + KAGGLE_KEY, ~/.kaggle/kaggle.json, or KAGGLE_API_TOKEN; credentials required)
+  nvidia     Hugging Face author nvidia (nvidia-hf) and the NGC catalog (nvidia-ngc)
+  pirateface pirateface.co magnet index of models, search only (no torrent download); --enrich looks each hit up on Hugging Face for its licence
+  schemaorg  schema.org/Dataset JSON-LD from the pages listed in --pages FILE (one https URL per line; robots.txt honoured)
+Google Dataset Search has no API and is never scraped: `corpusforge open-url QUERY` prints its URL for a human.
+The licence of a result is recorded and classified, never a reason to drop it. Output records follow docs/CATALOG.md (schema 1).
+
+$ corpusforge show --help
+corpusforge show ID [--json]   ID is hf:owner/name, hf:models/owner/name, kaggle:owner/slug, ngc:org/team/name, pirateface:owner/name or schema-org:URL#key
+
+$ corpusforge resolve --help
+corpusforge resolve ID [--revision SHA] --out sources.json   (Hugging Face ids)
+Pins the dataset or model to a commit and lists every file with its size and sha256 (LFS oid) into sources.json, which
+`compile`, `slice` and `audit` read with --sources. A gated repo is refused without HF_TOKEN and the gate is never bypassed.
+
+$ corpusforge fetch --help
+corpusforge fetch ID --file PATH --out FILE [--revision SHA] [--max-bytes N] [--allow-unverified]   (Hugging Face ids)
+Downloads one file with curl -C - (resumable), checks it against the hub's LFS sha256, refuses a gated repo without HF_TOKEN and
+a file over --max-bytes (default 2 GiB).
+
+$ corpusforge open-url --help
+corpusforge open-url QUERY   prints the Google Dataset Search URL for a human to open. Google Dataset Search has no API and is not scraped; use `search --source schemaorg` on publisher pages instead.
+```
 
 
 ```text

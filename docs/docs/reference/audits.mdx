@@ -3,7 +3,47 @@ title: Audits
 description: The gate-1 audits and gate 6, what each catches, and what each cannot.
 ---
 
-> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+```text
+$ corpusforge audit --help
+Gate 1 data-quality audits over a compiled directory: prints PASS/FAIL and writes a JSON report; exit 2 on FAIL
+
+Usage: corpusforge audit <COMMAND>
+
+Commands:
+  golden        Cleaning does not corrupt syntax (fixture round trip)
+  tokenize      bytes -> tokens -> bytes, Unicode, special-token ambiguity
+  provenance    Every training example has a resolvable source and a consistent transformation history
+  family-split  No near-duplicate or family across train/validation/test
+  leakage       A task input holds neither its own final answer nor a later artifact of the session
+  replay        Re-run recorded verification for a sample; no command means unreplayable
+  truncation    Examples cut mid-tool-call, without a final answer, or with unbalanced delimiters
+  synthetic     Teacher-generated examples name the teacher and are checked against benchmark hashes
+  all           Run all of the above; writes one report per audit and audit-all.json
+  help          Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+
+$ corpusforge prefs-audit --help
+Gate 6: SFT and preference data quality over a compiled directory; prints PASS/FAIL, writes audit-prefs.json; exit 2 on FAIL
+
+Usage: corpusforge prefs-audit [OPTIONS] <DIR>
+
+Arguments:
+  <DIR>  
+
+Options:
+      --report <REPORT>                Report path (default DIR/audit-prefs.json)
+      --threshold <THRESHOLD>          Largest allowed absolute label/feature correlation [default: 0.3]
+      --min-pairs <MIN_PAIRS>          Fewer pairs than this is inconclusive, which fails [default: 30]
+      --allow-exec                     Re-run attached executable checks (they execute shell from the data)
+      --timeout <TIMEOUT>              [default: 60]
+      --allow-judge-only               Accept pairs labelled by a judge model alone
+      --min-agreement <MIN_AGREEMENT>  [default: 0.7]
+      --min-kappa <MIN_KAPPA>          [default: 0.4]
+      --max-tradeoff <MAX_TRADEOFF>    [default: 0.1]
+  -h, --help                           Print help
+```
 
 
 ```text

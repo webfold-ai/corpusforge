@@ -3,7 +3,84 @@ title: Build a corpus
 description: Chunking, exact dedup, near-duplicate removal, quality filters and the coreset.
 ---
 
-> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+```text
+$ corpusforge corpus --help
+Chunk → dedup → coreset a redacted corpus, natively: `webfold::chunk_markdown` (the canonical Ptyktos boundary-respecting chunk reader) for chunking, exact-hash dedup, then `guardfold`'s Jaccard sketch for a farthest-point (max-min diversity) coreset selection
+
+Usage: corpusforge corpus [OPTIONS] <INPUT> <OUT>
+
+Arguments:
+  <INPUT>  Input file
+  <OUT>    Output file
+
+Options:
+      --target <TARGET>            Coreset fraction of unique chunks to keep (0 = dedup only) [default: 0.0]
+      --rank <RANK>                This task's rank (0-based). With --world-size, the task keeps only the chunks whose content hash falls in its partition, so duplicates meet on one task and the union of all ranks equals a single run [default: 0]
+      --world-size <WORLD_SIZE>    Number of tasks. Output goes to OUT.NNNNN-of-NNNNN with an OUT.NNNNN-of-NNNNN.done marker; a finished task is skipped on rerun [default: 1]
+      --chunk-bytes <CHUNK_BYTES>  Chunk size in bytes for `webfold::chunk_markdown`. Quality filters run per chunk, so raise this to judge document-sized pieces [default: 1000]
+      --near-dup                   After exact dedup, drop near-duplicate chunks (MinHash, keeps the lowest-index chunk of each cluster). Single task only; with --world-size use `neardup-keys` / `neardup-reduce` and `--remove-list`
+      --remove-list <REMOVE_LIST>  Removal list written by `neardup-reduce` (chunk indices to drop). Works with --rank/--world-size
+      --shingle <SHINGLE>          MinHash word n-gram size [default: 5]
+      --bands <BANDS>              MinHash LSH bands [default: 14]
+      --rows <ROWS>                MinHash rows per band [default: 8]
+      --quality <QUALITY>          Quality filters, comma separated and applied in order: gopher, gopher-rep, c4, fineweb (or all) [default: ""]
+  -h, --help                       Print help
+
+$ corpusforge neardup-keys --help
+Stage 1 of sharded near-duplicate removal: this rank writes MinHash band keys for its chunks (chunk index % world-size == rank) to PREFIX.keys.RRRRR-of-WWWWW
+
+Usage: corpusforge neardup-keys [OPTIONS] <INPUT> <PREFIX>
+
+Arguments:
+  <INPUT>   Input file (the same file and --chunk-bytes on every rank)
+  <PREFIX>  Output prefix shared by all ranks
+
+Options:
+      --rank <RANK>                [default: 0]
+      --world-size <WORLD_SIZE>    [default: 1]
+      --chunk-bytes <CHUNK_BYTES>  [default: 1000]
+      --shingle <SHINGLE>          [default: 5]
+      --bands <BANDS>              [default: 14]
+      --rows <ROWS>                [default: 8]
+  -h, --help                       Print help
+
+$ corpusforge neardup-reduce --help
+Stage 2: read every rank's band keys and write PREFIX.remove, the chunk indices to drop
+
+Usage: corpusforge neardup-reduce --world-size <WORLD_SIZE> <PREFIX>
+
+Arguments:
+  <PREFIX>  
+
+Options:
+      --world-size <WORLD_SIZE>  
+  -h, --help                     Print help
+
+$ corpusforge tokenize --help
+Tokenize a corpus file (documents separated by the corpus output delimiter) with the byte-level tokenizer into OUT/shard-NNNNN.bin + .idx and OUT/manifest.json, then verify what was written
+
+Usage: corpusforge tokenize [OPTIONS] <INPUT> <OUT>
+
+Arguments:
+  <INPUT>  
+  <OUT>    Output directory
+
+Options:
+      --shard-tokens <SHARD_TOKENS>  Target tokens per shard (documents are not split) [default: 1000000]
+      --delimiter <DELIMITER>        Document delimiter in the input (default: the `corpus` output separator) [default: "\n---CHUNK---\n"]
+  -h, --help                         Print help
+
+$ corpusforge tokenize-verify --help
+Verify a tokenized shard directory (sha256 of every file, index, totals)
+
+Usage: corpusforge tokenize-verify <DIR>
+
+Arguments:
+  <DIR>  
+
+Options:
+  -h, --help  Print help
+```
 
 
 ```text

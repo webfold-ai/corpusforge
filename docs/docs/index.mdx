@@ -3,7 +3,39 @@ title: corpusforge
 description: "One CLI for the corpus-governance pipeline: extract, scan and redact, ontology, corpus, compile, audit, and an AI-BOM."
 ---
 
-> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+```text
+$ corpusforge --help
+Unified corpus-governance CLI (extract → scan/redact → ontology → corpus → AIBOM)
+
+Usage: corpusforge <COMMAND>
+
+Commands:
+  scan             Find secrets + PII in a file or directory tree (offline). Exit 2 if any finding
+  redact           Redact a file (or stdin with `-`): every detected span → `[ENTITY_TYPE]`
+  extract          Extract documents → text. PDF goes native (`webfold::document::convert_bytes` → `superdocuments::pdf` under the hood — the Ptyktos conversion substrate); non-PDF falls through to the new `webfold source` dispatch once the W1–W7 migration lands. Until then it shells out to the `extract4llm` CLI for non-PDF sources (honestly named, not hidden)
+  ontology         Tag chunks against the ontology (passes args through to the ontology tool)
+  corpus           Chunk → dedup → coreset a redacted corpus, natively: `webfold::chunk_markdown` (the canonical Ptyktos boundary-respecting chunk reader) for chunking, exact-hash dedup, then `guardfold`'s Jaccard sketch for a farthest-point (max-min diversity) coreset selection
+  neardup-keys     Stage 1 of sharded near-duplicate removal: this rank writes MinHash band keys for its chunks (chunk index % world-size == rank) to PREFIX.keys.RRRRR-of-WWWWW
+  neardup-reduce   Stage 2: read every rank's band keys and write PREFIX.remove, the chunk indices to drop
+  tokenize         Tokenize a corpus file (documents separated by the corpus output delimiter) with the byte-level tokenizer into OUT/shard-NNNNN.bin + .idx and OUT/manifest.json, then verify what was written
+  tokenize-verify  Verify a tokenized shard directory (sha256 of every file, index, totals)
+  adapt            Auto trace JSONL → governed witness rows for modelfold/autofold training. Selects one span kind/name, optionally reads one top-level input field, redacts text/output labels, drops divergent repeated inputs, assigns stable class ids, and writes JSONL rows containing `text` + `class` plus provenance
+  aibom            Generate the AI-BOM / SBOM for the pipeline
+  compile          Compile canonical artifact records (JSONL) into six derived views that share lineage and one split per family, plus manifest.json (its data_manifest_hash is what a checkpoint lineage entry records). See docs/COMPILER.md
+  audit            Gate 1 data-quality audits over a compiled directory: prints PASS/FAIL and writes a JSON report; exit 2 on FAIL
+  prefs-audit      Gate 6: SFT and preference data quality over a compiled directory; prints PASS/FAIL, writes audit-prefs.json; exit 2 on FAIL
+  pipeline         extract → scan → redact → corpus → aibom, end to end
+  search           Search dataset and model catalogs (Hugging Face, Kaggle, NVIDIA, pirateface.co, schema.org JSON-LD); see `search --help`
+  show             Show one catalog record by id (hf:owner/name, kaggle:owner/slug, ngc:org/team/name, pirateface:owner/name)
+  resolve          Pin a Hugging Face dataset or model to a commit with every file's size and sha256, into sources.json (read by compile, slice and audit with --sources)
+  fetch            Download one Hugging Face file, resumable, verified against the hub's LFS sha256; refuses gated repos without HF_TOKEN
+  open-url         Print the Google Dataset Search URL for a query, for a human to open. Google Dataset Search has no API and is never scraped
+  help             Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
+```
 
 
 corpusforge is a Rust command-line tool for turning raw sources into a governed training corpus. Each stage is a subcommand, and each stage writes files the next one can read:
