@@ -3,7 +3,10 @@ title: Install and build
 description: Build corpusforge with Cargo, enable the optional parquet feature, and understand the dependency limit.
 ---
 
-> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+```text
+$ ./target/release/corpusforge --version
+corpusforge 0.2.0
+```
 
 
 corpusforge is built with Cargo. It is not published to crates.io (`publish = false`).
@@ -15,11 +18,11 @@ cargo build --release --features slice      # adds `corpusforge slice` (parquet)
 
 The `slice` feature is the only optional dependency: it pulls in the `parquet` crate. The default build does not include it.
 
-## A limit on outside builds
+## Building from the lockfile
 
-`Cargo.toml` pins several dependencies to git revisions on the old `Ptyktos` GitHub org, which is now `webfold-ai`: `hashtrinity` at rev `4dbdf4045791097f3c76c8e30e024a8361cb7b20`, `guardfold` on branch `master`, `superdocuments` at rev `38ff1be`, and `pii-core` from `Ptyktos/pii-svc` on branch `main`. The pinned revisions are dead, so the crate does not build from its own lockfile: `cargo fetch` cannot resolve them. The fix is a corpusforge dependency change, not a docs change: re-pin `hashtrinity` and `guardfold` to their `webfold-ai` tags. Dependency licences are in `THIRD-PARTY-LICENSES.md`.
+`Cargo.toml` pins every git dependency to a semver tag on the `webfold-ai` org — `webfold` at `v0.3.0`, `superdocuments` at `v0.10.1`, `apeiron` at `v0.2.0`, `guardfold` at `v0.1.1`, and `pii-core` (from terredactal, formerly `Ptyktos/pii-svc`) at `v0.1.2` — so the crate builds from its own lockfile and no outside patching is needed. Dependency licences are in `THIRD-PARTY-LICENSES.md`.
 
-Once the pins resolve, the build is the two commands above and the binary lands at `target/release/corpusforge`.
+The build is the two commands above, and the binary lands at `target/release/corpusforge` (version output captured at the top of this page).
 
 ## Requirements
 

@@ -3,7 +3,24 @@ title: Compiler
 description: Canonical records in, six lineage-carrying views and a manifest out.
 ---
 
-> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+```text
+$ corpusforge compile --help
+Compile canonical artifact records (JSONL) into six derived views that share lineage and one split per family, plus manifest.json (its data_manifest_hash is what a checkpoint lineage entry records). See docs/COMPILER.md
+
+Usage: corpusforge compile [OPTIONS] <INPUT> <OUT>
+
+Arguments:
+  <INPUT>  Records file (canonical records; with --seal, loose objects with artifact_type and content)
+  <OUT>    Output directory: records.jsonl, views/*.jsonl, manifest.json
+
+Options:
+      --seed <SEED>        Split seed [default: corpusforge-split-v1]
+      --ratios <RATIOS>    TRAIN:VALIDATION:TEST integer weights [default: 90:5:5]
+      --seal               Input is loose JSONL: fill defaults, record an ingest step, compute ids (parents may be `#N` line indices)
+      --commit <COMMIT>    Commit of the code that produced the data, recorded in the manifest [default: ""]
+      --sources <SOURCES>  Resolved sources (from `corpusforge resolve`): loose records (--seal) whose `repository` names one get its pinned source, revision and licence plus a `corpusforge-resolve` history step; the manifest lists the sources
+  -h, --help               Print help
+```
 
 
 ```text

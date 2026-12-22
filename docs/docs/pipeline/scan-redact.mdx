@@ -3,7 +3,32 @@ title: Scan and redact
 description: The offline PII and secret stage, and how it gates a build.
 ---
 
-> Not run: the crate does not build from its lockfile (Ptyktos pins). The synopsis below is from the source.
+```text
+$ corpusforge scan --help
+Find secrets + PII in a file or directory tree (offline). Exit 2 if any finding
+
+Usage: corpusforge scan [OPTIONS] <PATH>
+
+Arguments:
+  <PATH>  File or directory to scan
+
+Options:
+      --quiet                  Only print a per-entity-type summary, not every finding
+      --max-bytes <MAX_BYTES>  Max bytes to read per file (skip larger). Default 8 MiB [default: 8388608]
+  -h, --help                   Print help
+
+$ corpusforge redact --help
+Redact a file (or stdin with `-`): every detected span → `[ENTITY_TYPE]`
+
+Usage: corpusforge redact [OPTIONS] <INPUT>
+
+Arguments:
+  <INPUT>  Input file, or `-` for stdin
+
+Options:
+  -o, --out <OUT>  Output file (default stdout)
+  -h, --help       Print help
+```
 
 
 `scan` and `redact` are the same detectors the terredactal service exposes, linked natively as `pii-core` and run offline with NER off.
