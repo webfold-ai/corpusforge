@@ -10,7 +10,7 @@ const json=(x,status=200)=>Response.json(x,{status,headers:{...headers,"cache-co
 const asset=(x,type)=>new Response(x,{headers:{...headers,"content-type":type,"cache-control":"public, max-age=300"}});
 const safeJSON=s=>s.replace(/</g,"\\u003c").replace(/>/g,"\\u003e").replace(/&/g,"\\u0026");
 async function render(req,env,ctx){
- const cacheKey=new Request(new URL(PREFIX+"?snapshot="+VERSION+"&view=4",req.url),{method:"GET"});
+ const cacheKey=new Request(new URL(PREFIX+"?snapshot="+VERSION+"&view=5",req.url),{method:"GET"});
  // The document contains only public snapshot data; the query is interpreted client-side.
  try{const cached=await caches.default.match(cacheKey);if(cached)return cached;}catch{}
  const mf=await env.LEADERBOARD.get(KEY+"manifest.json");if(!mf||mf.size>50000)throw Error("manifest missing");
@@ -31,8 +31,22 @@ async function render(req,env,ctx){
  const response=new Response(body,{headers:{...headers,"content-security-policy":csp,"content-type":"text/html; charset=utf-8","cache-control":"public,max-age=300"}});
  try{ctx.waitUntil(caches.default.put(cacheKey,response.clone()).catch(()=>{}));}catch{}return response;
 }
+async function receiptPage(req,env,host,id,raw){
+ const obj=await env.LEADERBOARD.get('receipts/public-read-v1/'+host+'/'+id+'.json');
+ if(!obj||obj.size>65536)return json({error:'receipt unavailable'},404);
+ const r=await obj.json(),a=r.report,signals=a?.static_signals;
+ if(r.mode!=='native'||r.status!=='complete'||r.profile!=='public-read-v1'||a?.url!=='https://'+host+'/'||a.fixture_only!==false||signals?.executed!==9||signals.observed?.length!==9||!(/^[a-f0-9-]{36}$/).test(r.run_id)||(id!=='latest'&&id!==r.run_id))return json({error:'invalid receipt'},502);
+ if(raw)return json(r);
+ const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+ const link='/leaderboard/checks/'+host+'/'+r.run_id;
+ const rows=signals.observed.slice().sort((x,y)=>Number(x.status==='pass')-Number(y.status==='pass')).map(x=>'<article class="dimension"><h3>'+esc(x.group.replaceAll('_',' '))+' <span class="pill">'+esc(x.status)+'</span></h3><p>'+esc(x.message)+'</p>'+(x.fix_prompt?'<strong>'+esc(x.fix_prompt)+'</strong><p>'+esc(x.verification)+'</p>':'')+'</article>').join('');
+ const body='<!doctype html><html lang="en-AU"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+host+' · Webfold homepage check</title><style>'+tokens+css+'main{max-width:960px!important;padding-block:40px!important}article h3{text-transform:capitalize}a{text-decoration:underline}p{overflow-wrap:anywhere}li{margin:8px 0}</style><main class="wrap"><a href="/leaderboard">← Australian Web Index</a><h1>'+host+'</h1><p class="lede">'+esc(r.generated_at)+' · Webfold SEO '+esc(a.webfold_version)+'</p><section class="report-top"><div class="report-card"><div class="eyebrow">HOMEPAGE CHECKS PASSED</div><div class="score">'+signals.passed+' / 9</div><p>'+signals.warnings+' warnings · '+signals.failed+' failures</p></div><div class="report-card"><h2>What was tested</h2><p>Static HTML and discovery resources. Rendered accessibility, performance and overall readiness remain unscored.</p><a href="'+link+'">Permanent report</a> · <a href="'+link+'.json">JSON receipt</a></div></section><h2>Findings</h2><div class="dim-grid">'+rows+'</div><details><summary>Discovery requests</summary><ul>'+a.discovery.map(x=>'<li>'+esc(x.resource)+' · '+esc(x.status||x.state)+'</li>').join('')+'</ul><p>HTTP responses alone do not establish working integrations.</p></details><p>Run '+esc(r.run_id)+'</p></main></html>';
+ return new Response(req.method==='HEAD'?null:body,{headers:{...headers,'content-type':'text/html; charset=utf-8','cache-control':'no-store'}});
+}
 export default {async fetch(req,env,ctx){
  const u=new URL(req.url);if(!["GET","HEAD"].includes(req.method))return json({error:"read only"},405);
+ const match=u.pathname.match(/^\/leaderboard\/checks\/(webfold\.ai|tasmanian\.cloud)(?:\/([a-f0-9-]{36}))?(\.json)?$/);
+ if(match)return receiptPage(req,env,match[1],match[2]||'latest',!!match[3]);
  if(u.pathname==="/")return Response.redirect(u.origin+PREFIX,302);
  if(u.pathname===PREFIX||u.pathname===PREFIX+"/"){try{return await render(req,env,ctx)}catch{return json({error:"directory snapshot unavailable"},503)}}
  if(u.pathname===PREFIX+"/explorer.css")return asset(css,"text/css; charset=utf-8");
