@@ -78,7 +78,8 @@ jobs:
         # CI allows 2 so an absent sangsec-scan install does not gate
         # the dark-web Rust integration tests, which DO run above.
         continue-on-error: true
-        run: echo "smoke.sh exited non-zero (acceptable: 1 = assertion fail, 2 = tooling missing)"
+        run: |
+          echo "smoke.sh exited non-zero (acceptable: 1 = assertion fail, 2 = tooling missing)"
   pipeline-end-to-end:
     name: dark-web pipeline end-to-end (shell)
     runs-on: ubuntu-latest
