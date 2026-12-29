@@ -1,0 +1,20 @@
+name = "webfold-au-explorer"
+main = "worker.mjs"
+compatibility_date = "2026-12-29"
+workers_dev = true
+
+[[rules]]
+type = "Text"
+globs = ["**/*.html","**/*.css","**/*.txt","explorer.js"]
+fallthrough = false
+
+[[r2_buckets]]
+binding = "LEADERBOARD"
+bucket_name = "webfold-au-retrievability"
+
+[[services]]
+binding = "AUDITS"
+service = "webfold-au-retrievability-preview"
+
+[observability]
+enabled = false
