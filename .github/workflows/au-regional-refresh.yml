@@ -9,13 +9,14 @@ on:
     - cron: '27 16 * * 0'
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: au-regional-observation-refresh
   cancel-in-progress: false
 jobs:
   candidate:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     defaults:
       run:
         working-directory: tools/au-business-domains/regional
@@ -25,12 +26,39 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install --disable-pip-version-check -r requirements.txt
-      - run: python -m unittest -v test_collect
+      - run: python -m unittest -v test_collect test_overture
+      - name: Select previous successful scheduled baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp baseline.json prior-osm.json
+          cp overture-baseline.json prior-overture.json
+          if [ "${{ github.event_name }}" = schedule ]; then
+            id=$(gh run list --workflow au-regional-refresh.yml --event schedule --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+            if [ -n "$id" ]; then
+              gh run download "$id" --name tasmania-odbl-candidate --dir previous-osm
+              gh run download "$id" --name tasmania-permissive-candidate --dir previous-overture
+              cp previous-osm/manifest.json prior-osm.json
+              cp previous-overture/manifest.json prior-overture.json
+            fi
+          fi
       - name: Collect bounded regional source
-        run: python refresh.py --previous baseline.json --out candidate
+        run: python refresh.py --previous prior-osm.json --out candidate
+      - name: Check and collect new Overture release only
+        run: python refresh_overture.py --previous prior-overture.json --out overture-candidate
+      - name: Attach attribution licence texts
+        run: |
+          cp licences/ODbL-1.0.txt candidate/
+          cp licences/CDLA-Permissive-2.0.txt licences/CC0-1.0.txt overture-candidate/
       - uses: actions/upload-artifact@v4
         with:
           name: tasmania-odbl-candidate
           path: tools/au-business-domains/regional/candidate/
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tasmania-permissive-candidate
+          path: tools/au-business-domains/regional/overture-candidate/
           retention-days: 14
           if-no-files-found: error
