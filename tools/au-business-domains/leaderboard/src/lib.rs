@@ -117,6 +117,8 @@ pub struct Manifest {
     pub corpus_hosts: usize,
     #[serde(default)]
     pub au_hosts: Option<usize>,
+    #[serde(default)]
+    pub cohorts: BTreeMap<String, usize>,
 }
 pub fn object_key(snapshot: &str, rel: &str) -> String {
     format!("snapshots/{snapshot}/{rel}")
@@ -133,6 +135,37 @@ pub fn host_rel(host: &str, width: usize) -> String {
 }
 pub fn rank_rel(page: usize) -> String {
     format!("rank/{page:06}.json")
+}
+// DNS namespace cohorts (not an assertion about an entity’s actual location or sector).
+pub const COHORTS: &[&str] = &[
+    "gov.au",
+    "edu.au",
+    "tas.gov.au",
+    "tas.edu.au",
+    "nsw.gov.au",
+    "nsw.edu.au",
+    "vic.gov.au",
+    "vic.edu.au",
+    "qld.gov.au",
+    "qld.edu.au",
+    "sa.gov.au",
+    "sa.edu.au",
+    "wa.gov.au",
+    "wa.edu.au",
+    "nt.gov.au",
+    "nt.edu.au",
+    "act.gov.au",
+    "act.edu.au",
+    "tas.au",
+];
+pub fn in_cohort(host: &str, suffix: &str) -> bool {
+    host == suffix
+        || host
+            .strip_suffix(suffix)
+            .is_some_and(|prefix| prefix.ends_with('.'))
+}
+pub fn cohort_rel(cohort: &str, block: usize) -> String {
+    format!("cohort/{cohort}/{block:06}.json")
 }
 pub fn pack(
     input: Vec<InputRow>,
@@ -189,6 +222,7 @@ pub fn pack(
     }
     let mut identity = Sha256::new();
     identity.update(SCHEMA);
+    identity.update(b"namespace-cohorts-v1");
     identity.update(serde_json::to_vec(&(source, profile)).map_err(|e| e.to_string())?);
     for row in rows.values() {
         identity.update(serde_json::to_vec(row).map_err(|e| e.to_string())?);
@@ -200,7 +234,8 @@ pub fn pack(
         .collect();
     let width = match rows.len() {
         0..=2000 => 0,
-        2001..=50_000 => 2,
+        2001..=8_000 => 1,
+        8001..=50_000 => 2,
         _ => 3,
     };
     let mut shards: BTreeMap<String, Vec<&Row>> = BTreeMap::new();
@@ -221,6 +256,20 @@ pub fn pack(
             serde_json::to_vec(&items).map_err(|e| e.to_string())?,
         );
     }
+    let mut cohorts = BTreeMap::new();
+    for &suffix in COHORTS {
+        let items: Vec<&Row> = rows
+            .values()
+            .filter(|r| in_cohort(&r.host, suffix))
+            .collect();
+        cohorts.insert(suffix.to_owned(), items.len());
+        for (i, chunk) in items.chunks(RANK_BLOCK).enumerate() {
+            objects.insert(
+                cohort_rel(suffix, i + 1),
+                serde_json::to_vec(chunk).map_err(|e| e.to_string())?,
+            );
+        }
+    }
     if objects.values().any(|v| v.len() > MAX_OBJECT) {
         return Err("object exceeds 2 MiB; reduce row width or shard".into());
     }
@@ -237,6 +286,7 @@ pub fn pack(
         objects: objects.iter().map(|(k, v)| (k.clone(), sha(v))).collect(),
         corpus_hosts: rows.values().filter(|r| r.corpus_source).count(),
         au_hosts: Some(rows.keys().filter(|h| h.ends_with(".au")).count()),
+        cohorts,
     };
     if serde_json::to_vec(&manifest)
         .map_err(|e| e.to_string())?
@@ -253,6 +303,7 @@ pub enum Query {
     Status,
     Leaderboard { page: usize },
     Domain { host: String },
+    Cohort { cohort: String, page: usize },
 }
 pub fn plan(m: &Manifest, query: &Query) -> Result<Option<String>, String> {
     if m.schema != SCHEMA
@@ -264,6 +315,9 @@ pub fn plan(m: &Manifest, query: &Query) -> Result<Option<String>, String> {
         || m.discovered > MAX_ROWS
         || m.corpus_hosts > m.discovered
         || m.au_hosts.is_some_and(|n| n > m.discovered)
+        || m.cohorts
+            .iter()
+            .any(|(c, n)| !COHORTS.contains(&c.as_str()) || *n > m.discovered)
     {
         return Err("invalid manifest".into());
     }
@@ -274,6 +328,22 @@ pub fn plan(m: &Manifest, query: &Query) -> Result<Option<String>, String> {
                 return Err("page out of range".into());
             }
             rank_rel((*page - 1) / (RANK_BLOCK / PAGE) + 1)
+        }
+        Query::Cohort { cohort, page } => {
+            if !COHORTS.contains(&cohort.as_str()) {
+                return Err("unknown namespace cohort".into());
+            }
+            let count = *m
+                .cohorts
+                .get(cohort)
+                .ok_or("cohort index not built for this snapshot")?;
+            if *page == 0 || *page > count.div_ceil(PAGE).max(1) {
+                return Err("page out of range".into());
+            }
+            if count == 0 {
+                return Ok(None);
+            }
+            cohort_rel(cohort, (*page - 1) / (RANK_BLOCK / PAGE) + 1)
         }
         Query::Domain { host } => host_rel(
             &canonical_host(host).ok_or("invalid public hostname")?,
@@ -286,6 +356,7 @@ pub fn plan(m: &Manifest, query: &Query) -> Result<Option<String>, String> {
         None if matches!(query, Query::Leaderboard { .. }) && m.ranked > 0 => {
             Err("missing rank block".into())
         }
+        None if matches!(query, Query::Cohort { .. }) => Err("missing cohort block".into()),
         None => Ok(None),
     }
 }
@@ -300,12 +371,18 @@ pub fn resolve(m: &Manifest, query: &Query, object: Option<&[u8]>) -> Result<Val
     };
     let data = match query {
         Query::Status => {
-            json!({"coverage":"source inventory or corpus export; not registry completeness","discovered":m.discovered,"au_hosts":m.au_hosts.unwrap_or(m.discovered),"corpus_hosts":m.corpus_hosts,"ranked":m.ranked,"page_size":PAGE,"rank_pages":m.rank_pages,"method":"equal mean of three comparable receipt-backed scores, descending; ties exact host ascending"})
+            json!({"coverage":"source inventory or corpus export; not registry completeness","discovered":m.discovered,"au_hosts":m.au_hosts.unwrap_or(m.discovered),"corpus_hosts":m.corpus_hosts,"ranked":m.ranked,"page_size":PAGE,"rank_pages":m.rank_pages,"cohorts":m.cohorts,"method":"equal mean of three comparable receipt-backed scores, descending; ties exact host ascending"})
         }
         Query::Leaderboard { page } => {
             let start = (*page - 1) % (RANK_BLOCK / PAGE) * PAGE;
             let items: Vec<_> = rows.into_iter().skip(start).take(PAGE).collect();
             json!({"page":page,"rank_pages":m.rank_pages,"discovered":m.discovered,"ranked":m.ranked,"au_hosts":m.au_hosts.unwrap_or(m.discovered),"corpus_hosts":m.corpus_hosts,"items":items})
+        }
+        Query::Cohort { cohort, page } => {
+            let start = (*page - 1) % (RANK_BLOCK / PAGE) * PAGE;
+            let count = m.cohorts[cohort];
+            let items: Vec<_> = rows.into_iter().skip(start).take(PAGE).collect();
+            json!({"cohort":cohort,"page":page,"pages":count.div_ceil(PAGE),"discovered":count,"items":items,"basis":"DNS namespace, not location or sector certification"})
         }
         Query::Domain { host } => {
             let h = canonical_host(host).ok_or("invalid public hostname")?;

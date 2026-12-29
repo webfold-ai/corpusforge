@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 DIGEST = re.compile("[0-9a-f]{64}")
-KEY = re.compile(r"(?:hosts/(?:all|[0-9a-f]{2,4})|rank/[0-9]{6})\.json")
+KEY = re.compile(r"(?:hosts/(?:all|[0-9a-f]{1,4})|rank/[0-9]{6}|cohort/(?:[a-z]{2,3}\.)?(?:gov|edu|tas)\.au/[0-9]{6})\.json")
 MAX_OBJECT = 2*1024*1024
 
 def validated(root):

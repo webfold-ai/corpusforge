@@ -58,3 +58,21 @@ Do not run overlapping publishers: the pointer is single-writer. The publisher v
 ### Fully ranked load test (synthetic, never publish)
 
 A separate 4,000,000-row all-ranked fixture was packed in 53.151 seconds. It contains 40,000 pages and 8,098 objects, 2,235,464,497 total bytes, largest object 688,402 bytes. Thirty exact ranked-host queries and five rank pages (1, 10, 11, 20,000, 40,000) were validated, each with exactly three local object GETs. The actual WASM reader median exact-host query wall time was 32.98 ms and p95 53.88 ms in the local Node filesystem adapter. These are synthetic tests, not cloud CPU time, live website performance or real audit results. No fixture was uploaded.
+
+## Australian public-sector and education expansion, 29 Dec 2026
+
+Snapshot `cbc7c3242fee288bb8ac3b0f2a683639f6576bda8ea2f34af4af9adf8d342886` expands the original 917-host seed to 5,412 exact, source-listed hosts, 5,273 .au hosts and 0 receipt-ranked hosts. Immutable object readback and atomic pointer promotion verified in private R2; 1,113,158 bytes across 40 objects. Previous snapshot preserved. Sources and per-source host-list digests are in `public-sector/derived/sources.json`, including NSW Department of Education (CC BY 4.0, National Digital mirror, dated 2026-10-02), QLD Department of Education (CC BY 4.0, 2020 export, 2022 metadata), ACT public schools, Study Australia universities, NSW Office of Local Government, WALGA directory, Tasmanian government organisations, council directory, DECYP, NRE, departmental annual reports and Independent Schools Tasmania. This is **not** a registry list or an audit of every site. Queensland observations are historical; no current reachability implied. Government school sites often use gov.au rather than edu.au; suffix membership does not certify sector or region. No personal contact fields or private infrastructure are imported.
+
+Reproduce without raw source files, using the attributed hostname-only observations:
+
+```sh
+python3 public-sector/replay.py --base seed.ndjson --observations public-sector/derived --out /tmp/public-sector.ndjson
+DIGEST=$(sha256sum public-sector/derived/sources.json | cut -d' ' -f1)
+cargo run --locked --release -- /tmp/public-sector.ndjson /tmp/public-sector-snapshot "github:webfold-ai/corpusforge:tools/au-business-domains/leaderboard/public-sector/derived/sources.json#sha256=$DIGEST; plus original corpus inventory 9249154199854cb66c9a492128afb410dd66e7c1" webfold-retrievability-seo-accessibility-v1
+WEBFOLD_SECTOR_SNAPSHOT=/tmp/public-sector-snapshot node --test tests/worker.test.mjs
+python3 publish.py /tmp/public-sector-snapshot --bucket webfold-au-retrievability
+```
+
+The live Worker supports GET `/v1/cohort?cohort=tas.gov.au&page=1` and analogous edu.au/gov.au/state namespace queries. MCP tool `au_namespace_cohort` accepts `{"cohort":"tas.gov.au","page":1}`. Every query uses the pointer, manifest and one bounded block; no full inventory scan. Namespace buckets include all 8 states and territories plus tas.au. The existing exact-host/rank tools remain compatible with the previous snapshot. The old pointer was preserved for rollback.
+
+Remaining coverage: no authoritative full registry export; AGOR XLSX, GovCMS gallery and Tasmanian public/catholic school site URLs were not available as complete URL-bearing datasets in this run. WA school workbook provides no website field. The four-million-domain Common Crawl catalogue was not exported. Do not claim these are complete counts. The ingestion code uses URL fields/anchors only, not email addresses or inferred names; `import_public.py` accepts a local approved raw-data directory and produces a hostname-only derived set.

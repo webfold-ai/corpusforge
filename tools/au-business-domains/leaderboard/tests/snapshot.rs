@@ -61,7 +61,7 @@ fn paginated_and_sharded() {
         "p",
     )
     .unwrap();
-    assert_eq!(m.shard_width, 2);
+    assert_eq!(m.shard_width, 1);
     assert_eq!(m.rank_pages, 22);
     let q2 = Query::Leaderboard { page: 11 };
     let k2 = plan(&m, &q2).unwrap().unwrap();
@@ -97,4 +97,51 @@ fn explicit_corpus_coverage() {
         "observed_unranked"
     );
     assert!(canonical_host("127.0.0.1").is_none());
+}
+
+#[test]
+fn namespace_cohorts_are_exact_and_bounded() {
+    let (m, o) = pack(
+        vec![
+            row("abc.tas.gov.au", None),
+            row("x.tas.edu.au", None),
+            row("nottas.gov.au", None),
+            row("tas.gov.au", None),
+            row("example.com.au", None),
+        ],
+        "source",
+        "p",
+    )
+    .unwrap();
+    assert_eq!(m.cohorts["gov.au"], 3);
+    assert_eq!(m.cohorts["tas.gov.au"], 2);
+    assert_eq!(m.cohorts["edu.au"], 1);
+    let q = Query::Cohort {
+        cohort: "tas.gov.au".into(),
+        page: 1,
+    };
+    let k = plan(&m, &q).unwrap().unwrap();
+    assert_eq!(
+        resolve(&m, &q, Some(&o[&k])).unwrap()["data"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(plan(
+        &m,
+        &Query::Cohort {
+            cohort: "../foo".into(),
+            page: 1
+        }
+    )
+    .is_err());
+    assert!(plan(
+        &m,
+        &Query::Cohort {
+            cohort: "tas.gov.au".into(),
+            page: 2
+        }
+    )
+    .is_err());
 }
