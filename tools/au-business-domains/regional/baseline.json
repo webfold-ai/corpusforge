@@ -1,0 +1,234 @@
+{
+  "attribution": "\u00a9 OpenStreetMap contributors; Tasmania extract supplied by Geofabrik",
+  "distinct_au_hosts": 957,
+  "distinct_hosts": 1136,
+  "distinct_osm_objects": 1924,
+  "gzip_bytes": 31563,
+  "gzip_sha256": "e14a0a49deb7b6b433c9e0eca0d5684002048e65812cb24c865737924d0ed500",
+  "license": "ODbL-1.0",
+  "license_url": "https://www.openstreetmap.org/copyright",
+  "limitations": [
+    "Listed website observations, not confirmed ownership, registration, active business, availability or lead.",
+    "Map objects may duplicate companies and hosts may be shared; counts overlap across regions and sectors.",
+    "Town proximity is approximate, not a statutory boundary or address.",
+    "No names, contact details, precise coordinates or URL paths extracted.",
+    "Separate ODbL dataset; do not silently merge into proprietary snapshots."
+  ],
+  "observations": 1924,
+  "observations_sha256": "e74cbe939d94b64c72ce4f38009867449e33f6d2e2940e5f067dc71232b6e583",
+  "regional_counts": {
+    "Bicheno": {
+      "approximate_locality": true,
+      "hosts": 24,
+      "mapped_objects": 24
+    },
+    "Bothwell": {
+      "approximate_locality": true,
+      "hosts": 5,
+      "mapped_objects": 5
+    },
+    "Bridport": {
+      "approximate_locality": true,
+      "hosts": 7,
+      "mapped_objects": 9
+    },
+    "Burnie": {
+      "approximate_locality": true,
+      "hosts": 49,
+      "mapped_objects": 59
+    },
+    "Campbell Town": {
+      "approximate_locality": true,
+      "hosts": 9,
+      "mapped_objects": 11
+    },
+    "Currie": {
+      "approximate_locality": true,
+      "hosts": 16,
+      "mapped_objects": 27
+    },
+    "Deloraine": {
+      "approximate_locality": true,
+      "hosts": 28,
+      "mapped_objects": 38
+    },
+    "Devonport": {
+      "approximate_locality": true,
+      "hosts": 81,
+      "mapped_objects": 98
+    },
+    "Geeveston": {
+      "approximate_locality": true,
+      "hosts": 20,
+      "mapped_objects": 26
+    },
+    "George Town": {
+      "approximate_locality": true,
+      "hosts": 17,
+      "mapped_objects": 24
+    },
+    "Hobart": {
+      "approximate_locality": true,
+      "hosts": 557,
+      "mapped_objects": 717
+    },
+    "Huonville": {
+      "approximate_locality": true,
+      "hosts": 21,
+      "mapped_objects": 29
+    },
+    "Latrobe": {
+      "approximate_locality": true,
+      "hosts": 16,
+      "mapped_objects": 22
+    },
+    "Launceston": {
+      "approximate_locality": true,
+      "hosts": 201,
+      "mapped_objects": 282
+    },
+    "Longford": {
+      "approximate_locality": true,
+      "hosts": 20,
+      "mapped_objects": 30
+    },
+    "New Norfolk": {
+      "approximate_locality": true,
+      "hosts": 21,
+      "mapped_objects": 28
+    },
+    "Oatlands": {
+      "approximate_locality": true,
+      "hosts": 6,
+      "mapped_objects": 8
+    },
+    "Other Tasmania / unassigned": {
+      "approximate_locality": false,
+      "hosts": 97,
+      "mapped_objects": 232
+    },
+    "Penguin": {
+      "approximate_locality": true,
+      "hosts": 6,
+      "mapped_objects": 7
+    },
+    "Queenstown": {
+      "approximate_locality": true,
+      "hosts": 13,
+      "mapped_objects": 13
+    },
+    "Rosebery": {
+      "approximate_locality": true,
+      "hosts": 6,
+      "mapped_objects": 7
+    },
+    "Scottsdale": {
+      "approximate_locality": true,
+      "hosts": 11,
+      "mapped_objects": 13
+    },
+    "Sheffield": {
+      "approximate_locality": true,
+      "hosts": 12,
+      "mapped_objects": 18
+    },
+    "Smithton": {
+      "approximate_locality": true,
+      "hosts": 19,
+      "mapped_objects": 25
+    },
+    "St Helens": {
+      "approximate_locality": true,
+      "hosts": 32,
+      "mapped_objects": 37
+    },
+    "Strahan": {
+      "approximate_locality": true,
+      "hosts": 17,
+      "mapped_objects": 17
+    },
+    "Swansea": {
+      "approximate_locality": true,
+      "hosts": 28,
+      "mapped_objects": 32
+    },
+    "Triabunna": {
+      "approximate_locality": true,
+      "hosts": 17,
+      "mapped_objects": 18
+    },
+    "Ulverstone": {
+      "approximate_locality": true,
+      "hosts": 25,
+      "mapped_objects": 33
+    },
+    "Whitemark": {
+      "approximate_locality": true,
+      "hosts": 8,
+      "mapped_objects": 12
+    },
+    "Wynyard": {
+      "approximate_locality": true,
+      "hosts": 13,
+      "mapped_objects": 16
+    },
+    "Zeehan": {
+      "approximate_locality": true,
+      "hosts": 7,
+      "mapped_objects": 7
+    }
+  },
+  "sector_host_counts": {
+    "automotive": 23,
+    "business-services": 47,
+    "community": 12,
+    "culture": 7,
+    "education": 90,
+    "finance": 9,
+    "food": 268,
+    "health": 37,
+    "property": 5,
+    "public-service": 16,
+    "recreation": 56,
+    "retail": 280,
+    "technology": 5,
+    "tourism": 288,
+    "trades": 32
+  },
+  "source": "https://download.geofabrik.de/australia-oceania/australia/tasmania.html",
+  "source_replication_timestamp": "2026-12-28T21:21:02Z",
+  "source_sha256": "c540e79430c061968f1e645af770315220ac7516c77fce5981479f9a32dd6109",
+  "town_anchors_found": [
+    "Bicheno",
+    "Bothwell",
+    "Bridport",
+    "Burnie",
+    "Campbell Town",
+    "Currie",
+    "Deloraine",
+    "Devonport",
+    "Geeveston",
+    "George Town",
+    "Hobart",
+    "Huonville",
+    "Latrobe",
+    "Launceston",
+    "Longford",
+    "New Norfolk",
+    "Oatlands",
+    "Penguin",
+    "Queenstown",
+    "Rosebery",
+    "Scottsdale",
+    "Sheffield",
+    "Smithton",
+    "St Helens",
+    "Strahan",
+    "Swansea",
+    "Triabunna",
+    "Ulverstone",
+    "Whitemark",
+    "Wynyard",
+    "Zeehan"
+  ]
+}
