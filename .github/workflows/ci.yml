@@ -169,3 +169,26 @@ jobs:
           ' "$run_dir/provenance/capture-manifest.json" \
             || (echo "FAIL: capture-manifest shape invalid"; exit 1)
           echo "OK — capture-manifest shape valid"
+
+  au-retrievability-snapshot:
+    name: AU retrievability Rust and Worker tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/au-business-domains/leaderboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: cargo test --locked
+      - run: cargo build --locked --release --target wasm32-unknown-unknown --lib
+      - run: cp target/wasm32-unknown-unknown/release/au_retrievability_snapshot.wasm native.wasm
+      - run: >-
+          cargo run --locked -- seed.ndjson pilot
+          'github:webfold-ai/au-corpus-inventory@9249154199854cb66c9a492128afb410dd66e7c1:docs/corpus-inventory/australian-sources.md#blob=8357d8eb480277898243c3b5aaf9b764692829ea'
+          webfold-retrievability-seo-accessibility-v1
+      - run: node --test tests/worker.test.mjs

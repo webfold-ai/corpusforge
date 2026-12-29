@@ -1,0 +1,7 @@
+name = "webfold-au-retrievability-preview"
+main = "worker.mjs"
+compatibility_date = "2026-12-29"
+workers_dev = true
+[[r2_buckets]]
+binding = "LEADERBOARD"
+bucket_name = "webfold-au-retrievability"
