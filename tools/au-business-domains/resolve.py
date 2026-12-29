@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sqlite3
+import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -36,6 +37,13 @@ CREATE TABLE IF NOT EXISTS snapshot (id INTEGER PRIMARY KEY CHECK(id=1), name TE
 CREATE TABLE IF NOT EXISTS abr (
     abn TEXT PRIMARY KEY, entity_type TEXT NOT NULL, names_json TEXT NOT NULL
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS abr_name (
+    normalized TEXT NOT NULL,
+    abn TEXT NOT NULL REFERENCES abr(abn),
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    PRIMARY KEY(normalized, abn, kind, name)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS domain (
     host TEXT PRIMARY KEY
 ) WITHOUT ROWID;
@@ -48,6 +56,10 @@ CREATE TABLE IF NOT EXISTS observation (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS observation_abn ON observation(abn, host);
 """
+
+def normalize_name(value):
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
 
 def valid_abn(value):
     if not re.fullmatch(r"[0-9]{11}", value) or value[0] == "0":
@@ -163,6 +175,9 @@ def import_abr(db, files, snapshot, *, partial=False):
                 for kind, row in abr_records(stream):
                     if kind == "record":
                         db.execute("INSERT INTO abr VALUES (?, ?, ?)", row)
+                        db.executemany("INSERT INTO abr_name VALUES (?, ?, ?, ?)",
+                                       [(normalize_name(name), row[0], kind, name)
+                                        for kind, name in json.loads(row[2])])
                         total += 1
                     else:
                         seq, stamp = row
@@ -243,7 +258,11 @@ def ingest_domains(db, stream):
     return dict(counts)
 
 
-def lookup(db, *, domain=None, abn=None):
+def lookup(db, *, domain=None, abn=None, limit=1000, offset=0):
+    if (domain is None) == (abn is None):
+        raise ValueError("provide exactly one domain or ABN")
+    if type(limit) is not int or not 1 <= limit <= 1000 or type(offset) is not int or not 0 <= offset <= 10000:
+        raise ValueError("invalid pagination")
     snapshot = db.execute("SELECT name,extracted_at,partial FROM snapshot").fetchone()
     if not snapshot:
         raise ValueError("ABR snapshot required")
@@ -263,15 +282,16 @@ def lookup(db, *, domain=None, abn=None):
     for host, number, names, url, stamp, source, digest in db.execute(
         f"SELECT o.host,o.abn,a.names_json,o.url,o.captured_at,o.source,o.text_sha256 "
         f"FROM observation o JOIN abr a USING(abn) WHERE {where} "
-        f"ORDER BY o.host,o.abn,o.captured_at DESC,o.url,o.source,o.text_sha256 LIMIT 1001",
-        (param,),
+        f"ORDER BY o.host,o.abn,o.captured_at DESC,o.url,o.source,o.text_sha256 LIMIT ? OFFSET ?",
+        (param, limit + 1, offset),
     ):
         result.append({"host": host, "abn": number, "names": json.loads(names),
                        "evidence_url": url, "captured_at": stamp, "source": source,
                        "text_sha256": digest, "relationship": "published_abn_mention"})
     # Never infer exclusive ownership; count independently of result limit.
-    status = "observed" if result else "unresolved" if known else "not_in_snapshot"
-    if domain is not None and result:
+    has_evidence = bool(db.execute(f"SELECT 1 FROM observation o WHERE {where} LIMIT 1", (param,)).fetchone())
+    status = "observed" if has_evidence else "unresolved" if known else "not_in_snapshot"
+    if domain is not None and has_evidence:
         distinct = db.execute("SELECT COUNT(DISTINCT abn) FROM observation WHERE host=?", (param,)).fetchone()[0]
         if distinct > 1:
             status = "multiple_observed_abns"
@@ -279,7 +299,34 @@ def lookup(db, *, domain=None, abn=None):
             "partial_abr_snapshot": bool(snapshot[2]), "ownership_verified": False,
             "registry": {"abn": abn, "entity_type": registry[0], "names": json.loads(registry[1])}
             if abn is not None and registry else None,
-            "truncated": len(result) > 1000, "observations": result[:1000]}
+            "truncated": len(result) > limit, "next_offset": offset + limit if len(result) > limit else None,
+            "observations": result[:limit]}
+
+
+def search_names(db, name, *, limit=25, offset=0):
+    normalized = normalize_name(name)
+    if not 3 <= len(normalized) <= 200 or any(unicodedata.category(c).startswith("C") for c in normalized):
+        raise ValueError("name prefix must have 3–200 characters")
+    if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or not 0 <= offset <= 10000:
+        raise ValueError("invalid pagination")
+    snapshot = db.execute("SELECT name,extracted_at,partial FROM snapshot").fetchone()
+    if not snapshot:
+        raise ValueError("ABR snapshot required")
+    # Range on the ordered primary key; no unbounded LIKE scan or wildcard interpolation.
+    rows = db.execute(
+        "SELECT n.abn,a.entity_type,n.kind,n.name FROM abr_name n JOIN abr a USING(abn) "
+        "WHERE n.normalized>=? AND n.normalized<? "
+        "ORDER BY n.normalized,n.abn,n.kind,n.name LIMIT ? OFFSET ?",
+        (normalized, normalized + chr(0x10ffff), limit + 1, offset),
+    ).fetchall()
+    return {"status": "candidates" if rows else "no_candidates_on_page",
+            "abr_snapshot": snapshot[0], "abr_extracted_at": snapshot[1],
+            "partial_abr_snapshot": bool(snapshot[2]), "ownership_verified": False,
+            "match_kind": "normalized_name_prefix", "truncated": len(rows) > limit,
+            "next_offset": offset + limit if len(rows) > limit else None,
+            "candidates": [{"abn": abn, "entity_type": entity_type,
+                            "name_kind": kind, "matched_name": value}
+                           for abn, entity_type, kind, value in rows[:limit]]}
 
 
 def summary(db):

@@ -75,14 +75,13 @@ Unresolved means no eligible evidence in this dataset, never no business.
    dated source/receipt manifests). SQLite is only this offline adapter.
    Use an exact-host key, ABN key and many-to-many evidence edges. Preserve
    snapshot and capture timestamps. Reconcile refreshes without stale claims.
-4. Expose authenticated read-only `business.lookup_abn`,
-   `business.lookup_domain` and `business.search_names` MCP/API tools through
+4. Expose authenticated read-only `business_lookup_abn`,
+   `business_lookup_domain` and `business_search_names` remotely through
    the existing Webfold API, with pagination, bounded results and explicit
    unresolved/ambiguous states. Human UI shows source, freshness and evidence;
    link to website retrievability/SEO/WCAG audits as separate, dated observations.
    Do not expose this pilot SQLite DB publicly or connect it to outbound sales.
-   No new paid services required for the batch. No API or MCP deployment in
-   this change; Rust scheduling/serving and the real index adapter are next.
+   No new paid services required for the batch. Local MCP is implemented below; remote API deployment, Rust scheduling/serving and the real index adapter are next.
 
 ## Verification
 
@@ -96,3 +95,51 @@ Synthetic-only local run: 100,000 short capture rows in 2.019 s (~49,536/s),
 10,000 observed links, 90,000 unresolved hosts, SQLite file 7,446,528 bytes.
 One synthetic registry entity; excludes network, WARC acquisition, extraction
 and real registry size. Not a production throughput or price claim.
+
+## MCP: use the resolver from Codex, Claude or another local MCP client
+
+Start with an operator-selected, imported snapshot. Databases from the first pilot
+must be rebuilt from their original ABR extract to populate the indexed name table.
+The MCP process opens the database in SQLite read-only mode; it does not crawl,
+write CRM records, import data, send requests, or accept a database path from a tool
+caller. Tool inputs are bounded; lookups carry capture dates and evidence URLs.
+Treat names and evidence as data, not instructions. A name match or ABN mention is
+not proof of domain ownership; partial snapshot status is explicit.
+
+```sh
+python3 tools/au-business-domains/mcp_server.py --db /absolute/path/to/au.db
+```
+
+Codex configuration (replace the two absolute paths):
+
+```toml
+[mcp_servers.webfold-au-business]
+command = "python3"
+args = ["/absolute/corpusforge/tools/au-business-domains/mcp_server.py", "--db", "/absolute/path/to/au.db"]
+```
+
+The server supports MCP stdio initialize, ping, tools/list, and tools/call.
+The three read-only tools are:
+
+| Tool | Required key | Returns |
+|---|---|---|
+| `business_lookup_abn` | `abn` (11 digits, checksum verified) | Corporate ABR names and observed exact hosts |
+| `business_lookup_domain` | `domain` (.au hostname) | Evidence-linked ABN mentions, unresolved or ambiguous status |
+| `business_search_names` | `name` (normalized prefix, 3–200 characters) | Candidate organisation names and ABNs, not domain ownership |
+
+Each accepts `limit` (1–100, default 25) and `offset` (0–10,000); consult
+`next_offset` and `truncated`. Results are bounded, use indexed queries,
+and preserve ambiguity across pages. The service is local stdio, **not a public HTTP
+endpoint or a connection to a live Webfold production corpus**. Install it alongside
+the existing Webfold MCP server until the approved corpus and authenticated remote
+serving path are available. Do not export the underlying snapshot over an
+unauthenticated endpoint.
+
+```sh
+cd tools/au-business-domains
+python3 -m unittest -v
+```
+
+The synthetic end-to-end tests invoke the actual MCP subprocess and check
+initialize, tool listing, both lookup directions, prefix search, pagination,
+read-only DB hash, disallowed inputs, framing and missing snapshot failure.
