@@ -14,6 +14,15 @@ env:
   CARGO_TARGET_DIR: target
 
 jobs:
+  au-business-domains:
+    name: AU business-domain resolver (offline)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run synthetic resolver tests
+        working-directory: tools/au-business-domains
+        run: python3 -m unittest -v
+
   rust:
     name: cargo test (workspace)
     runs-on: ubuntu-latest
