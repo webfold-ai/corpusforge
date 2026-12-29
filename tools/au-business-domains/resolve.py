@@ -37,6 +37,11 @@ CREATE TABLE IF NOT EXISTS snapshot (id INTEGER PRIMARY KEY CHECK(id=1), name TE
 CREATE TABLE IF NOT EXISTS abr (
     abn TEXT PRIMARY KEY, entity_type TEXT NOT NULL, names_json TEXT NOT NULL
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS abr_location (
+    abn TEXT PRIMARY KEY REFERENCES abr(abn),
+    state TEXT NOT NULL, postcode TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS abr_location_region ON abr_location(state,postcode,abn);
 CREATE TABLE IF NOT EXISTS abr_name (
     normalized TEXT NOT NULL,
     abn TEXT NOT NULL REFERENCES abr(abn),
@@ -145,6 +150,20 @@ def abr_records(stream):
                     raise ValueError("invalid active corporate ABN in source")
                 if names:
                     yield ("record", (number, kind, json.dumps(sorted(set(names)), ensure_ascii=False)))
+                    # Only current main business location; no street or individual data.
+                    # Publisher schema places BusinessAddress on the ABR record or MainEntity.
+                    locations = set()
+                    for parent in (elem, elem.find(path("MainEntity"))):
+                        if parent is None:
+                            continue
+                        for address in parent.findall(path("BusinessAddress/AddressDetails")):
+                            state = (address.findtext(path("State")) or "").strip().upper()
+                            postcode = (address.findtext(path("Postcode")) or "").strip()
+                            if state in {"ACT", "NSW", "NT", "QLD", "SA", "TAS", "VIC", "WA"} and re.fullmatch(r"[0-9]{4}", postcode):
+                                locations.add((state, postcode))
+                    # Conflicting/missing locations are unknown, not guessed.
+                    if len(locations) == 1:
+                        yield ("location", (number, *next(iter(locations))))
             root.remove(elem)
     if expected is None or count != expected or sequence is None or not extract_time:
         raise ValueError("ABR transfer metadata/count mismatch")
@@ -179,6 +198,8 @@ def import_abr(db, files, snapshot, *, partial=False):
                                        [(normalize_name(name), row[0], kind, name)
                                         for kind, name in json.loads(row[2])])
                         total += 1
+                    elif kind == "location":
+                        db.execute("INSERT INTO abr_location VALUES (?, ?, ?)", row)
                     else:
                         seq, stamp = row
                         if seq in seen or (time is not None and stamp[:10] != time[:10]):

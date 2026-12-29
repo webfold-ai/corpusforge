@@ -13,7 +13,7 @@ Ranking is the equal arithmetic mean of those three scores in basis points, trun
 
 ## Reproduce the live coverage pilot
 
-The committed seed comprises 346 distinct AU hostnames from the URL column of the source inventory at webfold-ai/au-corpus-inventory commit 9249154199854cb66c9a492128afb410dd66e7c1, file docs/corpus-inventory/australian-sources.md (blob 8357d8eb480277898243c3b5aaf9b764692829ea). No audit receipts were supplied for this inventory: all 346 are unranked.
+The committed seed comprises all 917 distinct public hostnames (778 .au, 139 other TLDs) derived from 1,167 URLs in the complete source inventory at webfold-ai/au-corpus-inventory commit 9249154199854cb66c9a492128afb410dd66e7c1, file docs/corpus-inventory/urls.txt (blob d819bf37e8046da2e6da33812a30312687d3b404). This includes international source hosts in the Australian corpus; `corpus_source:true` is required when admitting a non-AU host. All 917 are unranked because comparable audit receipts were not supplied. Status distinguishes the AU domain and corpus cohorts, which overlap.
 
 From this directory:
 
@@ -21,14 +21,25 @@ From this directory:
 cargo test --locked
 cargo build --locked --release --target wasm32-unknown-unknown --lib
 cp target/wasm32-unknown-unknown/release/au_retrievability_snapshot.wasm native.wasm
-cargo run --locked -- seed.ndjson pilot 'github:webfold-ai/au-corpus-inventory@9249154199854cb66c9a492128afb410dd66e7c1:docs/corpus-inventory/australian-sources.md#blob=8357d8eb480277898243c3b5aaf9b764692829ea' webfold-retrievability-seo-accessibility-v1
+cargo run --locked -- seed.ndjson pilot 'github:webfold-ai/au-corpus-inventory@9249154199854cb66c9a492128afb410dd66e7c1:docs/corpus-inventory/urls.txt#blob=d819bf37e8046da2e6da33812a30312687d3b404' webfold-retrievability-seo-accessibility-v1
 node --test tests/worker.test.mjs
 ```
 
-Use Node 24, a Rust toolchain with wasm32-unknown-unknown, and a new output directory on every run. Publish only approved public host/audit facts. Upload every immutable snapshot object and manifest to the private R2/S3 bucket, verify hashes/readback, then publish latest.json last. Use scoped write credentials only in the publisher, not the reader. Retain the previous pointer for rollback. Wrangler deployment requires the named private bucket and compiled WASM. The actual coverage preview is https://webfold-au-retrievability-preview.dev-160.workers.dev/ (R2 bucket webfold-au-retrievability in Oceania). Snapshot 9c95c75e963252f0e7d1c4c56881a9218650622a6c26fcfed5154d784a7244e6 was uploaded and read back byte for byte, 26,043 bytes across three objects. This is separate from production SaaS authentication and the business resolver.
+Use Node 24, a Rust toolchain with wasm32-unknown-unknown, and a new output directory on every run. Publish only approved public host/audit facts. Upload every immutable snapshot object and manifest to the private R2/S3 bucket, verify hashes/readback, then publish latest.json last. Use scoped write credentials only in the publisher, not the reader. Retain the previous pointer for rollback. Wrangler deployment requires the named private bucket and compiled WASM. The actual coverage preview is https://webfold-au-retrievability-preview.dev-160.workers.dev/ (R2 bucket webfold-au-retrievability in Oceania). Snapshot a8968465a2f3a772cd54173896de4e91bdd8d1efb7d72c9677a5a6e651f0f639 was uploaded and read back byte for byte, 86,727 bytes across three objects. The live HTTP and MCP status and international corpus lookup were verified. This is separate from production SaaS authentication and the business resolver.
 
 ## Serving
 
 - GET /, /v1/status, /v1/leaderboard?page=1, /v1/domain?host=abr.business.gov.au
 - POST /mcp — initialize, tools/list, tools/call; tools au_leaderboard_status, au_leaderboard_page, au_domain_audit. No mutation tools; read-only public coverage pilot.
-- Exact host uses a hash shard. Rank pages use fixed-size blocks. Each query makes two or three bounded object GETs, never a scan or LIST. Individual objects capped at 2 MiB, five million rows cap; full scale and R2 request budget must be tested against actual exports before promoting. The full private corpus can remain in IotaDB or object storage; only the compact approved ranking/coverage materialized view belongs here.
+- Exact host uses a hash shard. Rank pages use fixed-size blocks. Each query makes two or three bounded object GETs, never a scan or LIST. Individual objects capped at 2 MiB, five million rows cap; a synthetic 4-million-unranked-host fixture built in 19.926 seconds, 332,348,566 bytes across 4,098 objects (max object 344,351 bytes). Actual Worker/WASM exact lookups against the local R2-format adapter: 30/30, 3 GETs each, 18.35 ms median, 33.82 ms p95 local wall time. Not production Cloudflare CPU or measured audit/enrichment cost; synthetic rows were never published. Full ranked, real-data and production concurrency tests remain required before full rollout. The full private corpus can remain in IotaDB or object storage; only the compact approved ranking/coverage materialized view belongs here.
+
+## Scale smoke test (synthetic only)
+
+Use a fresh private temporary directory. Do not publish any fixture.
+
+```sh
+cargo build --release --locked
+python3 -c 'import json; [print(json.dumps({"host":f"fixture-{i:07d}.scale-test.au","audit":None},separators=(",",":"))) for i in range(4000000)]' > /tmp/au-synthetic-4m.ndjson
+time target/release/au-retrievability-snapshot /tmp/au-synthetic-4m.ndjson /tmp/au-scale-fixture synthetic-load-test-not-real-au-hosts example-profile
+node tests/scale-query.mjs /tmp/au-scale-fixture
+```
