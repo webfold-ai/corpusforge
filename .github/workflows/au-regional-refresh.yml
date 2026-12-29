@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'tools/au-business-domains/regional/**'
+      - 'tools/au-business-domains/leaderboard/explorer/**'
       - '.github/workflows/au-regional-refresh.yml'
   workflow_dispatch:
   schedule:
@@ -60,5 +61,61 @@ jobs:
         with:
           name: tasmania-permissive-candidate
           path: tools/au-business-domains/regional/overture-candidate/
+          retention-days: 14
+          if-no-files-found: error
+  place_candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: tools/au-business-domains/regional
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify place identity and refresh fixtures (no network source collection)
+        run: |
+          python -m unittest -v test_refresh_places
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify actual Workerd/R2 and two-version DOM fixtures
+        working-directory: tools/au-business-domains/leaderboard/explorer
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+      - name: Prepare previous candidate
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = schedule ]; then
+            id=$(gh run list --workflow au-regional-refresh.yml --event schedule --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+            if [ -n "$id" ]; then
+              # A pre-place-pipeline run has no such artifact. A missing/expired
+              # candidate can be reacquired within the same source bounds.
+              present=$(gh api "repos/${{ github.repository }}/actions/runs/$id/artifacts" --jq '[.artifacts[] | select(.name=="tasmania-place-candidate" and .expired==false)] | length')
+              if [ "$present" = 1 ]; then
+                gh run download "$id" --name tasmania-place-candidate --dir previous-place
+              fi
+            fi
+          fi
+      - name: Stage separate approved Tasmania place pack (not public promotion)
+        if: github.event_name != 'pull_request'
+        run: |
+          python -m pip install --disable-pip-version-check -r requirements.txt
+          if [ -d previous-place ]; then
+            python refresh_places.py --baseline place-baseline.json --previous previous-place --out place-candidate
+          else
+            python refresh_places.py --baseline place-baseline.json --out place-candidate
+          fi
+          python ../leaderboard/explorer/package_places.py --validate-only place-candidate
+          cp licences/CDLA-Permissive-2.0.txt licences/CC0-1.0.txt place-candidate/
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: tasmania-place-candidate
+          path: tools/au-business-domains/regional/place-candidate/
           retention-days: 14
           if-no-files-found: error
