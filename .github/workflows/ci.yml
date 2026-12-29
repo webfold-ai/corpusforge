@@ -192,3 +192,4 @@ jobs:
           'github:webfold-ai/au-corpus-inventory@9249154199854cb66c9a492128afb410dd66e7c1:docs/corpus-inventory/urls.txt#blob=d819bf37e8046da2e6da33812a30312687d3b404'
           webfold-retrievability-seo-accessibility-v1
       - run: node --test tests/worker.test.mjs
+      - run: python3 -m unittest discover -s tests -p test_publish.py

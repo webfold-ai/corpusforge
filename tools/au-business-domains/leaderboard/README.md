@@ -43,3 +43,18 @@ python3 -c 'import json; [print(json.dumps({"host":f"fixture-{i:07d}.scale-test.
 time target/release/au-retrievability-snapshot /tmp/au-synthetic-4m.ndjson /tmp/au-scale-fixture synthetic-load-test-not-real-au-hosts example-profile
 node tests/scale-query.mjs /tmp/au-scale-fixture
 ```
+
+## Publish a complete approved export from your corpus machine
+
+Once the authorised existing index has been exported into the NDJSON contract, build it with the same native packer. The publisher verifies all local object digests and bounded keys before touching remote storage. Use a private scoped AWS CLI profile (never put credentials in this repository). R2 is S3-compatible:
+
+```sh
+python3 publish.py /private/approved-snapshot --bucket webfold-au-retrievability
+python3 publish.py /private/approved-snapshot --bucket webfold-au-retrievability --endpoint-url https://YOUR_ACCOUNT.r2.cloudflarestorage.com --publish
+```
+
+Do not run overlapping publishers: the pointer is single-writer. The publisher verifies each uploaded object, including the manifest, then switches and verifies the pointer last. On a failed remote verification it does not promote. The system tests fake S3 calls locally, not real S3 credentials; the actual small live pilot used the Cloudflare API instead.
+
+### Fully ranked load test (synthetic, never publish)
+
+A separate 4,000,000-row all-ranked fixture was packed in 53.151 seconds. It contains 40,000 pages and 8,098 objects, 2,235,464,497 total bytes, largest object 688,402 bytes. Thirty exact ranked-host queries and five rank pages (1, 10, 11, 20,000, 40,000) were validated, each with exactly three local object GETs. The actual WASM reader median exact-host query wall time was 32.98 ms and p95 53.88 ms in the local Node filesystem adapter. These are synthetic tests, not cloud CPU time, live website performance or real audit results. No fixture was uploaded.
