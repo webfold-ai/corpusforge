@@ -27,3 +27,8 @@ The virtual-shards tool uses actual Icechunk local virtual references to verifie
 | Verified 8 MiB token fixture | 8,389,184 B referenced payload | 8,333 B local Icechunk repository; no source payload copies; build 162.20 ms; verify full read 64.53 ms |
 
 10 Rust tests passed (existing tokshard tests and exact reconciliation). Actual same-directory verified diff and corrupt-shard rejection passed. Actual upstream Icechunk 2.6.1 reproduced all array digests. A local Apeiron checkout of the pinned tag was used because the git source was not available to offline cargo; the lock records the same tag commit. Full root Cargo workspace, remote protocol, cloud operations and multiwriter virtual storage are not qualified. See the [machine-readable results](shard-sync-results.json).
+
+
+### Export to a private SHA-256-addressed Hub
+
+The unchanged token-shard filenames and manifest can be passed to an operator's SHA-256 Hub publisher. Use `verify DIR`; pass the reviewed manifest SHA-256 and a distinct source binding. Do not use Negentropy's advisory difference as write/deletion authority. In a separate native consumer test, these exact writer-produced fixtures were imported using a parent-fenced commit, with 4,197,055 B initial / 526,660 B updated / 0 B replay, identical revision IDs across native and two local Worker engines. The publisher itself is external to this repository. Reproduce the fixtures with `bench-fixture DIR --publish` and `bench-fixture OTHER_DIR --publish-changed`; the second changes one source byte. Full remote deployment is not included.

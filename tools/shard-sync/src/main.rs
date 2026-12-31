@@ -105,6 +105,27 @@ fn reconcile(a: &NegentropyStorageVector, b: &NegentropyStorageVector) -> Result
     }
     Err("round limit".into())
 }
+fn fixture(dir: &Path, changed: bool, small: bool) -> Result<()> {
+    let mut docs: Vec<String> = (0..if small { 32 } else { 64 })
+        .map(|i| {
+            (0..65536)
+                .map(|j| char::from(b'a' + ((i + j) % 26) as u8))
+                .collect()
+        })
+        .collect();
+    if changed {
+        docs[25].replace_range(0..1, "Z");
+    }
+    let source = docs.join("\n---CHUNK---\n");
+    tokshard::write_corpus(
+        dir,
+        source.as_bytes(),
+        "\n---CHUNK---\n",
+        &tokshard::ByteTokenizer,
+        if small { 262144 } else { 524288 },
+    )?;
+    Ok(())
+}
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     match args.as_slice() {
@@ -112,11 +133,9 @@ fn main() -> Result<()> {
             checked_manifest(Path::new(dir))?;
             println!("verified");
         }
-        [_, cmd, dir] if cmd == "bench-fixture" => {
-            let docs: Vec<String> = (0..64).map(|i| (0..65536).map(|j|char::from(b'a'+((i+j)%26) as u8)).collect()).collect();
-            let source=docs.join("\n---CHUNK---\n");
-            tokshard::write_corpus(Path::new(dir),source.as_bytes(),"\n---CHUNK---\n",&tokshard::ByteTokenizer,524288)?;
-        }
+        [_,cmd,dir] if cmd=="bench-fixture" => fixture(Path::new(dir),false,false)?,
+        [_,cmd,dir,changed] if cmd=="bench-fixture" && changed=="--changed" => fixture(Path::new(dir),true,false)?,
+        [_,cmd,dir,mode] if cmd=="bench-fixture" && (mode=="--publish" || mode=="--publish-changed") => fixture(Path::new(dir),mode=="--publish-changed",true)?,
         [_,cmd] if cmd=="bench-chunk" => {
             let mut source=Vec::with_capacity(16*1024*1024);
             for i in 0u64..(16*1024*1024/32){source.extend_from_slice(&sha256(&i.to_le_bytes()));}
