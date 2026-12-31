@@ -1,0 +1,66 @@
+{
+  "date": "2027-01-01",
+  "base": "ac2565b7d86c7e33606ce33d9fd7209bd6cb25cd",
+  "scope": "Native isolated tool crate links existing src/tokshard.rs and exact Apeiron v0.2.0 source e98d525f3cbe10f8a2a93bf21af235bfc750235e; no full Corpusforge build or remote sync service.",
+  "negentropy": [
+    {
+      "ids_per_peer": 100000,
+      "changed_per_peer": 0,
+      "full_id_bytes": 6400000,
+      "wire_bytes": 343,
+      "rounds": 1,
+      "prepare_ms": 220.767661,
+      "reconcile_ms": 1.253368,
+      "peak_child_rss_kib": 19076
+    },
+    {
+      "ids_per_peer": 100000,
+      "changed_per_peer": 100,
+      "full_id_bytes": 6400000,
+      "wire_bytes": 214860,
+      "rounds": 4,
+      "prepare_ms": 183.82974099999998,
+      "reconcile_ms": 10.35667,
+      "peak_child_rss_kib": 19076
+    },
+    {
+      "ids_per_peer": 1000000,
+      "changed_per_peer": 100,
+      "full_id_bytes": 64000000,
+      "wire_bytes": 314695,
+      "rounds": 5,
+      "prepare_ms": 2025.0375900000001,
+      "reconcile_ms": 63.626272,
+      "peak_child_rss_kib": 180140
+    }
+  ],
+  "fastcdc": [
+    {
+      "mode": "fixed",
+      "original_bytes": 16777216,
+      "changed_bytes": 16777233,
+      "new_chunk_bytes": 16711697,
+      "chunks": 257,
+      "hash_and_split_ms": 209.49084100000002
+    },
+    {
+      "mode": "fastcdc",
+      "original_bytes": 16777216,
+      "changed_bytes": 16777233,
+      "new_chunk_bytes": 151088,
+      "chunks": 216,
+      "hash_and_split_ms": 240.359496
+    }
+  ],
+  "icechunk": {
+    "snapshot": "5V3DGAAN9YX4CDC7DG5G",
+    "source_manifest_sha256": "a793093de771c3735c98ed370edc1f1c4b06988292b1439699c50a16d8af821d",
+    "referenced_bytes": 8389184,
+    "repository_bytes": 8333,
+    "build_ms": 162.20199899998988,
+    "verified_read_all_ms": 64.53497500024241,
+    "source_payload_copied": 0,
+    "verified": true
+  },
+  "tests": "10 native tests (9 existing tokshard tests + reconciliation), actual same-dir diff and corrupt-shard rejection; actual Icechunk virtual read checks all source SHA256s."
+}
