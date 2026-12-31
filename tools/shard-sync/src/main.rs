@@ -129,6 +129,9 @@ fn fixture(dir: &Path, changed: bool, small: bool) -> Result<()> {
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     match args.as_slice() {
+        [_, cmd, dir, mode] if cmd=="bench-fixture" && mode=="--tiny" => {
+            tokshard::write_corpus(Path::new(dir),b"one test document\n---CHUNK---\nsecond test document","\n---CHUNK---\n",&tokshard::ByteTokenizer,1024)?;
+        }
         [_, cmd, dir] if cmd == "verify" => {
             checked_manifest(Path::new(dir))?;
             println!("verified");

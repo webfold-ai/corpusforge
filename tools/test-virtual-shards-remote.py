@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import sys
 import threading
+import time
 import icechunk
 spec=importlib.util.spec_from_file_location("remote",Path(__file__).with_name("virtual-shards-r2.py"))
 remote=importlib.util.module_from_spec(spec);spec.loader.exec_module(remote)
@@ -37,9 +38,15 @@ class Handler(BaseHTTPRequestHandler):
 server=ThreadingHTTPServer(("127.0.0.1",0),Handler);threading.Thread(target=server.serve_forever,daemon=True).start()
 prefix=f"http://127.0.0.1:{server.server_port}/objects/"
 try:
-    def run():
-        return remote.build_remote(source,verifier,icechunk.in_memory_storage(),prefix,icechunk.http_store(opts={"allow_http":"true"}),icechunk.Credentials.HttpAccess())
-    result=run();print(json.dumps(dict(result,remote_reads=len(reads),remote_bytes=sum(reads))),flush=True)
+    def run(requests=1):
+        return remote.build_remote(source,verifier,icechunk.in_memory_storage(),prefix,icechunk.http_store(opts={"allow_http":"true"}),icechunk.Credentials.HttpAccess(),requests)
+    for requests in (18,1):
+        for trial in range(3):
+            reads.clear();start=time.monotonic()
+            result=run(requests)
+            assert sum(reads)==result["referenced_bytes"]
+            if requests==1:assert len(reads)==2*len(m["shards"])
+            print(json.dumps(dict(result,requests_per_object=requests,trial=trial,remote_reads=len(reads),remote_bytes=sum(reads),ms=(time.monotonic()-start)*1000)),flush=True)
     key=next(iter(objects));objects[key]=bytes([objects[key][0]^1])+objects[key][1:]
     try:run()
     except ValueError as e: assert "mismatch" in str(e)

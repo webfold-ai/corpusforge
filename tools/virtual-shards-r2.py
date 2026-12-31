@@ -16,7 +16,7 @@ import numpy as np
 spec=importlib.util.spec_from_file_location("virtual_shards",Path(__file__).with_name("virtual-shards.py"))
 base=importlib.util.module_from_spec(spec);spec.loader.exec_module(base)
 
-def build_remote(source,verifier,storage,prefix,container,credentials):
+def build_remote(source,verifier,storage,prefix,container,credentials,requests_per_object=1):
     subprocess.run([str(verifier.resolve()),"verify",str(source.resolve())],check=True,stdout=subprocess.DEVNULL)
     manifest=(source/"manifest.json").read_bytes()
     m=json.loads(manifest)
@@ -24,6 +24,10 @@ def build_remote(source,verifier,storage,prefix,container,credentials):
         raise ValueError("unsupported corpus manifest")
     dtype={"u16":"<u2","u32":"<u4"}[m["dtype"]]
     config=icechunk.RepositoryConfig()
+    # R2 charges per range request. A full-verified shard needs one GET,
+    # not five subranges. Allow native deployments to opt into parallel reads.
+    if not 1<=requests_per_object<=18:raise ValueError("invalid request concurrency")
+    config.storage=icechunk.StorageSettings(concurrency=icechunk.StorageConcurrencySettings(max_concurrent_requests_for_object=requests_per_object))
     config.set_virtual_chunk_container(icechunk.VirtualChunkContainer(prefix,container))
     repo=icechunk.Repository.create(storage,config=config,authorize_virtual_chunk_access={prefix:credentials})
     session=repo.writable_session("main")
@@ -46,7 +50,7 @@ def build_remote(source,verifier,storage,prefix,container,credentials):
     snapshot=session.commit("Verified content-addressed remote corpus")
     return dict(snapshot=snapshot,source_manifest_sha256=base.sha(manifest),referenced_bytes=total,source_payload_copied=0)
 
-def r2_build(source,verifier,account,source_bucket,source_prefix,repo_bucket,repo_prefix):
+def r2_build(source,verifier,account,source_bucket,source_prefix,repo_bucket,repo_prefix,requests_per_object=1):
     if not re.fullmatch(r"[0-9a-f]{32}",account):raise ValueError("account ID")
     for bucket in (source_bucket,repo_bucket):
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,62}",bucket):raise ValueError("bucket")
@@ -58,11 +62,12 @@ def r2_build(source,verifier,account,source_bucket,source_prefix,repo_bucket,rep
     prefix=f"s3://{source_bucket}/{source_prefix}/"
     storage=icechunk.r2_storage(bucket=repo_bucket,prefix=repo_prefix,account_id=account,from_env=True,force_path_style=True)
     container=icechunk.s3_store(region="auto",endpoint_url=endpoint,s3_compatible=True,force_path_style=True)
-    return build_remote(source,verifier,storage,prefix,container,icechunk.Credentials.S3(icechunk.s3_credentials(from_env=True)))
+    return build_remote(source,verifier,storage,prefix,container,icechunk.Credentials.S3(icechunk.s3_credentials(from_env=True)),requests_per_object)
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("source",type=Path);p.add_argument("--verifier",type=Path,required=True)
     for a in ("account","source-bucket","source-prefix","repo-bucket","repo-prefix"):p.add_argument("--"+a,required=True)
+    p.add_argument("--requests-per-object",type=int,default=1)
     a=p.parse_args()
-    print(json.dumps(r2_build(a.source,a.verifier,a.account,a.source_bucket,a.source_prefix,a.repo_bucket,a.repo_prefix)))
+    print(json.dumps(r2_build(a.source,a.verifier,a.account,a.source_bucket,a.source_prefix,a.repo_bucket,a.repo_prefix,a.requests_per_object)))
