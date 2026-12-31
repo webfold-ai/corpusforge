@@ -1,0 +1,48 @@
+"""No-cloud regression for the remote virtual-reference path using actual Icechunk."""
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+import importlib.util
+import json
+from pathlib import Path
+import re
+import sys
+import threading
+import icechunk
+spec=importlib.util.spec_from_file_location("remote",Path(__file__).with_name("virtual-shards-r2.py"))
+remote=importlib.util.module_from_spec(spec);spec.loader.exec_module(remote)
+source,verifier=map(Path,sys.argv[1:])
+m=json.loads((source/"manifest.json").read_bytes())
+objects={s[k]: (source/s[n]).read_bytes() for s in m["shards"] for k,n in [("sha256","file"),("index_sha256","index_file")]}
+reads=[]
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*args):pass
+    def do_HEAD(self):self.reply(False)
+    def do_GET(self):self.reply(True)
+    def reply(self,body):
+        digest=self.path.rsplit("/",1)[-1]
+        if digest not in objects:self.send_error(404);return
+        raw=objects[digest];r=self.headers.get("Range");start,end=0,len(raw)-1
+        if r:
+            match=re.fullmatch(r"bytes=(\d+)-(\d+)",r)
+            assert match,r
+            start,end=map(int,match.groups())
+            end=min(end,len(raw)-1)
+        self.send_response(206 if r else 200)
+        self.send_header("Content-Length",str(end-start+1))
+        self.send_header("ETag",'"'+digest+'"')
+        self.send_header("Last-Modified","Fri, 01 Jan 2027 00:00:00 GMT")
+        self.send_header("Accept-Ranges","bytes")
+        if r:self.send_header("Content-Range",f"bytes {start}-{end}/{len(raw)}")
+        self.end_headers()
+        if body:reads.append(end-start+1);self.wfile.write(raw[start:end+1])
+server=ThreadingHTTPServer(("127.0.0.1",0),Handler);threading.Thread(target=server.serve_forever,daemon=True).start()
+prefix=f"http://127.0.0.1:{server.server_port}/objects/"
+try:
+    def run():
+        return remote.build_remote(source,verifier,icechunk.in_memory_storage(),prefix,icechunk.http_store(opts={"allow_http":"true"}),icechunk.Credentials.HttpAccess())
+    result=run();print(json.dumps(dict(result,remote_reads=len(reads),remote_bytes=sum(reads))),flush=True)
+    key=next(iter(objects));objects[key]=bytes([objects[key][0]^1])+objects[key][1:]
+    try:run()
+    except ValueError as e: assert "mismatch" in str(e)
+    else:raise AssertionError("tampered remote object accepted")
+    print("tamper rejected")
+finally:server.shutdown()
