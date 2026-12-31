@@ -153,6 +153,25 @@ fn main() -> Result<()> {
                 println!("{{\"mode\":\"{mode}\",\"original_bytes\":{},\"changed_bytes\":{},\"new_chunk_bytes\":{new_bytes},\"chunks\":{},\"hash_and_split_ms\":{}}}",source.len(),changed.len(),b.len(),elapsed.as_secs_f64()*1000.);
             }
         }
+        [_, cmd, dir, output, executable] if cmd == "index" => {
+            use std::io::Write;
+            use std::process::{Command, Stdio};
+            // The existing verifier authenticates source bytes before index creation.
+            let ids = inventory(Path::new(dir))?;
+            let mut child = Command::new(executable)
+                .arg("build").arg(output).stdin(Stdio::piped()).spawn()?;
+            let result = (|| -> Result<()> {
+                let mut input = child.stdin.take().ok_or("missing index input")?;
+                for id in ids {
+                    for byte in id { write!(input, "{byte:02x}")?; }
+                    writeln!(input)?;
+                }
+                Ok(())
+            })();
+            let status = child.wait()?;
+            result?;
+            if !status.success() { return Err("wirefold inventory build failed".into()); }
+        }
         [_, cmd, a, b] if cmd == "diff" => {
             let a = inventory(Path::new(a))?;
             let b = inventory(Path::new(b))?;
@@ -202,7 +221,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(
-                "usage: shard-sync verify DIR | diff LOCAL REMOTE | bench N K | bench-fixture DIR | bench-chunk"
+                "usage: shard-sync verify DIR | index DIR NEW_INDEX_DIR WIREFOLD_INVENTORY | diff LOCAL REMOTE | bench N K | bench-fixture DIR | bench-chunk"
                     .into(),
             )
         }
