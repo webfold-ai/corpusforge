@@ -126,6 +126,49 @@ fn fixture(dir: &Path, changed: bool, small: bool) -> Result<()> {
     )?;
     Ok(())
 }
+/// Optional transport chunk plan; canonical tokshard bytes and IDs do not change.
+const CHUNK_FILE_LIMIT: u64 = 64 * 1024 * 1024;
+fn content_chunks(data: &[u8]) -> Vec<(usize, usize, [u8; 32])> {
+    if data.is_empty() {
+        return Vec::new();
+    }
+    fastcdc::v2020::FastCDC::new(data, 16384, 65536, 262144)
+        .map(|c| (c.offset, c.length, sha256(&data[c.offset..c.offset + c.length])))
+        .collect()
+}
+fn hex_digest(value: &[u8; 32]) -> String {
+    value.iter().map(|b| format!("{b:02x}")).collect()
+}
+fn chunk_plan(path: &Path) -> Result<()> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > CHUNK_FILE_LIMIT {
+        return Err("chunk plan input bound".into());
+    }
+    let mut data = Vec::new();
+    file.take(CHUNK_FILE_LIMIT + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > CHUNK_FILE_LIMIT || data.len() as u64 != metadata.len() {
+        return Err("chunk plan extent changed".into());
+    }
+    let chunks = content_chunks(&data);
+    // Ordered offsets are essential: reconciliation sets cannot reconstruct a file.
+    let mut at = 0usize;
+    for (offset, length, _) in &chunks {
+        if *offset != at || *length == 0 || *length > 262144 {
+            return Err("chunk plan coverage".into());
+        }
+        at = at.checked_add(*length).ok_or("chunk extent overflow")?;
+    }
+    if at != data.len() {
+        return Err("chunk plan coverage".into());
+    }
+    println!("fastcdc-v2020-4.0.1 16384 65536 262144 {} {}", data.len(), hex_digest(&sha256(&data)));
+    for (offset, length, digest) in chunks {
+        println!("{offset} {length} {}", hex_digest(&digest));
+    }
+    Ok(())
+}
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     match args.as_slice() {
@@ -139,6 +182,7 @@ fn main() -> Result<()> {
         [_,cmd,dir] if cmd=="bench-fixture" => fixture(Path::new(dir),false,false)?,
         [_,cmd,dir,changed] if cmd=="bench-fixture" && changed=="--changed" => fixture(Path::new(dir),true,false)?,
         [_,cmd,dir,mode] if cmd=="bench-fixture" && (mode=="--publish" || mode=="--publish-changed") => fixture(Path::new(dir),mode=="--publish-changed",true)?,
+        [_, cmd, path] if cmd == "chunk-plan" => chunk_plan(Path::new(path))?,
         [_,cmd] if cmd=="bench-chunk" => {
             let mut source=Vec::with_capacity(16*1024*1024);
             for i in 0u64..(16*1024*1024/32){source.extend_from_slice(&sha256(&i.to_le_bytes()));}
@@ -146,7 +190,7 @@ fn main() -> Result<()> {
             for mode in ["fixed","fastcdc"] {
                 let split=|data:&[u8]|->Vec<(usize,[u8;32])>{
                     if mode=="fixed" {data.chunks(65536).map(|b|(b.len(),sha256(b))).collect()}
-                    else {fastcdc::v2020::FastCDC::new(data,16384,65536,262144).map(|c|(c.length,sha256(&data[c.offset..c.offset+c.length]))).collect()}
+                    else {content_chunks(data).into_iter().map(|(_,len,digest)|(len,digest)).collect()}
                 };
                 let t=Instant::now();let a=split(&source);let b=split(&changed);let elapsed=t.elapsed();
                 assert_eq!(a.iter().map(|x|x.0).sum::<usize>(),source.len());
@@ -224,7 +268,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(
-                "usage: shard-sync verify DIR | index DIR NEW_INDEX_DIR WIREFOLD_INVENTORY | diff LOCAL REMOTE | bench N K | bench-fixture DIR | bench-chunk"
+                "usage: shard-sync verify DIR | index DIR NEW_INDEX_DIR WIREFOLD_INVENTORY | diff LOCAL REMOTE | bench N K | bench-fixture DIR | bench-chunk | chunk-plan FILE"
                     .into(),
             )
         }
@@ -234,6 +278,25 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chunk_plan_tiles_and_reuses_after_insertion() {
+        let data: Vec<u8> = (0u64..32768).flat_map(|n| sha256(&n.to_le_bytes())).collect();
+        let mut changed = data.clone();
+        changed.splice(100000..100000, b"inserted".iter().copied());
+        let a = content_chunks(&data);
+        let b = content_chunks(&changed);
+        let ids: BTreeSet<_> = a.iter().map(|c| c.2).collect();
+        assert!(b.iter().any(|c| ids.contains(&c.2)));
+        let mut end = 0;
+        for (offset, length, hash) in b {
+            assert_eq!(offset, end);
+            end += length;
+            assert_eq!(sha256(&changed[offset..end]), hash);
+        }
+        assert_eq!(end, changed.len());
+        assert!(content_chunks(&[]).is_empty());
+    }
+
     #[test]
     fn exact_set_diff() {
         let a = BTreeSet::from([sha256(b"a"), sha256(b"b")]);

@@ -32,3 +32,8 @@ The virtual-shards tool uses actual Icechunk local virtual references to verifie
 ### Export to a private SHA-256-addressed Hub
 
 The unchanged token-shard filenames and manifest can be passed to an operator's SHA-256 Hub publisher. Use `verify DIR`; pass the reviewed manifest SHA-256 and a distinct source binding. Do not use Negentropy's advisory difference as write/deletion authority. In a separate native consumer test, these exact writer-produced fixtures were imported using a parent-fenced commit, with 4,197,055 B initial / 526,660 B updated / 0 B replay, identical revision IDs across native and two local Worker engines. The publisher itself is external to this repository. Reproduce the fixtures with `bench-fixture DIR --publish` and `bench-fixture OTHER_DIR --publish-changed`; the second changes one source byte. Full remote deployment is not included.
+
+
+### Opt-in content-defined transfer plans
+
+`shard-sync chunk-plan FILE` exports an ordered FastCDC 4.0.1 v2020 plan (16/64/256 KiB min/target/max), original byte length and SHA-256, then offset, size and SHA-256 per chunk. Input is bounded to 64 MiB and tiling is checked. The same chunk helper drives the existing benchmark; no new dependency or canonical tokshard format change. Use only for an immutable authorized source; independently verify chunks and full reconstructed object before accepting. Reconciliation IDs do not confer authorization. The prior 16 MiB insertion benchmark reduced changed payload from 16,711,697 to 151,088 bytes (~110.6x), but hash+split took 240.36 ms vs 209.49 ms. This new CLI and its tiling test have not been compiled in the current toolchain-less environment; no new timing or remote/native production use claimed.
