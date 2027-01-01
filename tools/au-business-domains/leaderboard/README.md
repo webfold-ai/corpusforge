@@ -76,3 +76,15 @@ python3 publish.py /tmp/public-sector-snapshot --bucket webfold-au-retrievabilit
 The live Worker supports GET `/v1/cohort?cohort=tas.gov.au&page=1` and analogous edu.au/gov.au/state namespace queries. MCP tool `au_namespace_cohort` accepts `{"cohort":"tas.gov.au","page":1}`. Every query uses the pointer, manifest and one bounded block; no full inventory scan. Namespace buckets include all 8 states and territories plus tas.au. The existing exact-host/rank tools remain compatible with the previous snapshot. The old pointer was preserved for rollback.
 
 Remaining coverage: no authoritative full registry export; AGOR XLSX, GovCMS gallery and Tasmanian public/catholic school site URLs were not available as complete URL-bearing datasets in this run. WA school workbook provides no website field. The four-million-domain Common Crawl catalogue was not exported. Do not claim these are complete counts. The ingestion code uses URL fields/anchors only, not email addresses or inferred names; `import_public.py` accepts a local approved raw-data directory and produces a hostname-only derived set.
+
+
+## Native audit delta handoff (2027-01-01)
+Use only complete retained candidates from Webfold #333. The native producer's `rank-export` subcommand verifies both storage projections and reprojects the original raw LHR reports. It emits the existing InputRow contract for exact observed hosts. A release's profile is `webfold-native-agentic-seo-a11y-v1:<full native executable SHA-256>`: in this **new profile**, the legacy retrievability field is the native agentic-browsing category, the three categories are arithmetic means across mobile and desktop rounded to nearest integer percent. The existing score method is unchanged. Never mix the old retrievability profile or binaries.
+
+The approved fleet collects distinct complete candidate references and exports only their verified deltas. Feed those rows and the **complete** prior inventory with any same-profile still-valid audit rows to the existing native builder:
+
+```sh
+au-retrievability-snapshot inventory.ndjson NEW_OUT SOURCE EXACT_PROFILE --audit-delta verified-audit-delta.ndjson
+```
+
+This does not crawl the inventory or assign scores to unmeasured rows. The Rust overlay rejects duplicate receipts, unknown hosts, cross-profile and stale/conflicting observations; it keeps existing corpus membership and untouched ranks. On a release profile change requalify against inventory-only rows, not mixed old scores. Keep actual receipts private; use their digest as the published evidence reference. Feed a validated immutable snapshot to the existing publisher only after full native/fleet gate and serialized pointer-promotion qualification. No automatic promotion or deployment is claimed.

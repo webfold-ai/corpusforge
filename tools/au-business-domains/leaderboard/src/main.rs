@@ -1,23 +1,31 @@
-use au_retrievability_snapshot::{pack, InputRow, MAX_OBJECT, MAX_ROWS};
+use au_retrievability_snapshot::{overlay_audit_delta, pack, InputRow, MAX_OBJECT, MAX_ROWS};
 use std::{
     fs,
     io::{BufRead, BufReader},
     path::PathBuf,
 };
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = std::env::args().collect();
-    if args.len() != 5 {
-        return Err("usage: au-retrievability-snapshot INPUT.ndjson OUT SOURCE PROFILE".into());
-    }
+fn read_rows(path: &str, cap: usize) -> Result<Vec<InputRow>, Box<dyn std::error::Error>> {
     let mut rows = Vec::new();
-    for row in BufReader::new(fs::File::open(&args[1])?).lines() {
+    for row in BufReader::new(fs::File::open(path)?).lines() {
         let row = row?;
-        if row.len() > MAX_OBJECT || rows.len() >= MAX_ROWS {
+        if row.len() > MAX_OBJECT || rows.len() >= cap {
             return Err("row or input cap exceeded".into());
         }
         if !row.trim().is_empty() {
             rows.push(serde_json::from_str::<InputRow>(&row)?);
         }
+    }
+    Ok(rows)
+}
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() != 5 && !(args.len() == 7 && args[5] == "--audit-delta") {
+        return Err("usage: au-retrievability-snapshot INPUT.ndjson OUT SOURCE PROFILE [--audit-delta VERIFIED.ndjson]".into());
+    }
+    let mut rows = read_rows(&args[1], MAX_ROWS)?;
+    if args.len() == 7 {
+        let delta = read_rows(&args[6], MAX_ROWS)?;
+        overlay_audit_delta(&mut rows, delta, &args[4])?;
     }
     let (m, objects) = pack(rows, &args[3], &args[4])?;
     let out = PathBuf::from(&args[2]);

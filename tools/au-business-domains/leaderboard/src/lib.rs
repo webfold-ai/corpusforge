@@ -87,6 +87,42 @@ pub struct InputRow {
     #[serde(default, skip_serializing_if = "is_false")]
     pub corpus_source: bool,
 }
+/// Overlay only already observed hosts with receipt-backed audit rows emitted
+/// by the qualified native producer. No new hosts, no cross-profile or stale
+/// overwrites, no inferred corpus membership. Replaying the same delta is safe.
+pub fn overlay_audit_delta(rows: &mut [InputRow], delta: Vec<InputRow>, profile: &str) -> Result<(), String> {
+    let mut audits = BTreeMap::new();
+    for row in delta {
+        let exact = canonical_host(&row.host).ok_or("invalid delta hostname")?;
+        if exact != row.host || row.corpus_source {
+            return Err("delta cannot change inventory identity or membership".into());
+        }
+        let a = row.audit.ok_or("delta missing audit")?;
+        if !a.valid(profile) || audits.insert(exact, a).is_some() {
+            return Err("invalid, mixed-profile or repeated audit delta".into());
+        }
+    }
+    // Validate without mutating; a failure cannot leave a partially applied delta.
+    let mut changes = Vec::with_capacity(audits.len());
+    for (i,row) in rows.iter().enumerate() {
+        let host = canonical_host(&row.host).ok_or("invalid inventory hostname")?;
+        if row.audit.as_ref().is_some_and(|a| !a.valid(profile)) {
+            return Err("inventory audit belongs to another profile".into());
+        }
+        let Some(next) = audits.remove(&host) else { continue; };
+        if let Some(previous) = &row.audit {
+            if next.observed_at < previous.observed_at
+                || (next.observed_at == previous.observed_at && &next != previous) {
+                return Err("stale or conflicting receipt".into());
+            }
+        }
+        changes.push((i,next));
+    }
+    if !audits.is_empty() { return Err("audit for unobserved host".into()); }
+    for (i,a) in changes { rows[i].audit = Some(a); }
+    Ok(())
+}
+
 fn is_false(v: &bool) -> bool {
     !*v
 }

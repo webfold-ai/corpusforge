@@ -145,3 +145,24 @@ fn namespace_cohorts_are_exact_and_bounded() {
     )
     .is_err());
 }
+
+#[test]
+fn audit_delta_preserves_inventory_and_refuses_unknown_stale_or_mixed() {
+    let mut base = vec![row("a.com.au", None), row("b.com.au", None)];
+    base[0].corpus_source = true;
+    let d = row("a.com.au", Some(80));
+    overlay_audit_delta(&mut base, vec![d.clone()], "p").unwrap();
+    assert!(base[0].corpus_source);
+    assert_eq!(base[0].audit, d.audit);
+    assert_eq!(base[1].audit, None);
+    overlay_audit_delta(&mut base, vec![d.clone()], "p").unwrap();
+    let before = base.clone();
+    assert!(overlay_audit_delta(&mut base, vec![row("c.com.au", Some(90))], "p").is_err());
+    assert!(overlay_audit_delta(&mut base, vec![row("a.com.au", Some(90))], "p").is_err());
+    assert!(overlay_audit_delta(&mut base, vec![d.clone(), d.clone()], "p").is_err());
+    assert!(overlay_audit_delta(&mut base, vec![d], "other").is_err());
+    let mut stale = row("a.com.au", Some(60));
+    stale.audit.as_mut().unwrap().observed_at = "2000-01-01T00:00:00Z".into();
+    assert!(overlay_audit_delta(&mut base, vec![stale], "p").is_err());
+    assert_eq!(base, before);
+}
