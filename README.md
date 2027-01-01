@@ -47,6 +47,10 @@ corpusforge adapt ./auto-traces ./router-witnesses.jsonl \
 Identity terms for `scan`/`redact` come from `PII_IDENTITY_FILE` (one `term<TAB>ENTITY_TYPE` per
 line) or `PII_IDENTITY_TERMS` (see `pii-core::identity`).
 
+## Australian business-domain resolver (pilot)
+
+Join public organisational ABN records to explicitly published identifiers in already-acquired Australian web captures. See [the offline bulk adapter](tools/au-business-domains/README.md) for scope, usage and verification.
+
 ## Build
 
 ```sh

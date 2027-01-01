@@ -14,6 +14,15 @@ env:
   CARGO_TARGET_DIR: target
 
 jobs:
+  au-business-domains:
+    name: AU business-domain resolver (offline)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run synthetic resolver tests
+        working-directory: tools/au-business-domains
+        run: python3 -m unittest -v
+
   rust:
     name: cargo test (workspace)
     runs-on: ubuntu-latest
@@ -69,7 +78,8 @@ jobs:
         # CI allows 2 so an absent sangsec-scan install does not gate
         # the dark-web Rust integration tests, which DO run above.
         continue-on-error: true
-        run: echo "smoke.sh exited non-zero (acceptable: 1 = assertion fail, 2 = tooling missing)"
+        run: |
+          echo "smoke.sh exited non-zero (acceptable: 1 = assertion fail, 2 = tooling missing)"
   pipeline-end-to-end:
     name: dark-web pipeline end-to-end (shell)
     runs-on: ubuntu-latest
@@ -159,3 +169,33 @@ jobs:
           ' "$run_dir/provenance/capture-manifest.json" \
             || (echo "FAIL: capture-manifest shape invalid"; exit 1)
           echo "OK — capture-manifest shape valid"
+
+  au-retrievability-snapshot:
+    name: AU retrievability Rust and Worker tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/au-business-domains/leaderboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: cargo test --locked
+      - run: cargo build --locked --release --target wasm32-unknown-unknown --lib
+      - run: cp target/wasm32-unknown-unknown/release/au_retrievability_snapshot.wasm native.wasm
+      - run: >-
+          cargo run --locked -- seed.ndjson pilot
+          'github:webfold-ai/au-corpus-inventory@9249154199854cb66c9a492128afb410dd66e7c1:docs/corpus-inventory/urls.txt#blob=d819bf37e8046da2e6da33812a30312687d3b404'
+          webfold-retrievability-seo-accessibility-v1
+      - name: Replay attributed public-sector host observations
+        run: |
+          python3 public-sector/replay.py --base seed.ndjson --observations public-sector/derived --out /tmp/public-sector.ndjson
+          DIGEST=$(sha256sum public-sector/derived/sources.json | cut -d' ' -f1)
+          cargo run --locked -- /tmp/public-sector.ndjson /tmp/public-sector-snapshot "github:webfold-ai/corpusforge:tools/au-business-domains/leaderboard/public-sector/derived/sources.json#sha256=$DIGEST; plus original corpus inventory 9249154199854cb66c9a492128afb410dd66e7c1" webfold-retrievability-seo-accessibility-v1
+          python3 publish.py /tmp/public-sector-snapshot --bucket webfold-au-retrievability
+          WEBFOLD_SECTOR_SNAPSHOT=/tmp/public-sector-snapshot node --test tests/worker.test.mjs
+      - run: python3 -m unittest discover -s tests -p test_publish.py

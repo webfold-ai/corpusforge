@@ -1,0 +1,12 @@
+{
+  "name": "webfold-au-explorer-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "python3 test_places.py && python3 -m unittest -v test_promotion && node test_explorer.mjs"
+  },
+  "devDependencies": {
+    "miniflare": "5.20261217.1",
+    "jsdom": "27.4.0"
+  }
+}
