@@ -61,6 +61,10 @@ crate in-tree as `apeiron::map::hashtrinity`), `guardfold` and `terredactal` (wh
 `pii-core`). Several of those repositories are not public yet, so an outside build still needs
 access to them. Dependency licences are in [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md).
 
+## Verified shard synchronization and virtual views
+
+See [shard synchronization](docs/SHARD-SYNC.md) for opt-in Negentropy inventory reconciliation, FastCDC experiments, and verified Icechunk virtual views of token shards.
+
 ## Sharded corpus runs
 
 `corpusforge corpus IN OUT --rank R --world-size W` is one task of W. Each task reads the whole input and keeps the chunks whose
