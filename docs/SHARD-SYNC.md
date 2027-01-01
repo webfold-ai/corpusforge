@@ -37,3 +37,8 @@ The unchanged token-shard filenames and manifest can be passed to an operator's 
 ### Opt-in content-defined transfer plans
 
 `shard-sync chunk-plan FILE` exports an ordered FastCDC 4.0.1 v2020 plan (16/64/256 KiB min/target/max), original byte length and SHA-256, then offset, size and SHA-256 per chunk. Input is bounded to 64 MiB and tiling is checked. The same chunk helper drives the existing benchmark; no new dependency or canonical tokshard format change. Use only for an immutable authorized source; independently verify chunks and full reconstructed object before accepting. Reconciliation IDs do not confer authorization. The prior 16 MiB insertion benchmark reduced changed payload from 16,711,697 to 151,088 bytes (~110.6x), but hash+split took 240.36 ms vs 209.49 ms. This new CLI and its tiling test have not been compiled in the current toolchain-less environment; no new timing or remote/native production use claimed.
+
+
+### Shared native plan consumer
+
+`shard-sync chunk-plan FILE WIREFOLD_INVENTORY` now delegates the bounded ordered JSON plan to the explicitly selected shared native tool (built with `fastcdc-transfer`). The local FastCDC helper remains solely for the existing independent benchmark oracle. No new dependency or format change. This supersedes the previous text plan CLI; no compiled/integrated run in the current toolchain-less executor.

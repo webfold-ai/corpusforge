@@ -127,7 +127,6 @@ fn fixture(dir: &Path, changed: bool, small: bool) -> Result<()> {
     Ok(())
 }
 /// Optional transport chunk plan; canonical tokshard bytes and IDs do not change.
-const CHUNK_FILE_LIMIT: u64 = 64 * 1024 * 1024;
 fn content_chunks(data: &[u8]) -> Vec<(usize, usize, [u8; 32])> {
     if data.is_empty() {
         return Vec::new();
@@ -136,37 +135,14 @@ fn content_chunks(data: &[u8]) -> Vec<(usize, usize, [u8; 32])> {
         .map(|c| (c.offset, c.length, sha256(&data[c.offset..c.offset + c.length])))
         .collect()
 }
-fn hex_digest(value: &[u8; 32]) -> String {
-    value.iter().map(|b| format!("{b:02x}")).collect()
-}
-fn chunk_plan(path: &Path) -> Result<()> {
-    use std::io::Read;
-    let file = std::fs::File::open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.len() > CHUNK_FILE_LIMIT {
-        return Err("chunk plan input bound".into());
-    }
-    let mut data = Vec::new();
-    file.take(CHUNK_FILE_LIMIT + 1).read_to_end(&mut data)?;
-    if data.len() as u64 > CHUNK_FILE_LIMIT || data.len() as u64 != metadata.len() {
-        return Err("chunk plan extent changed".into());
-    }
-    let chunks = content_chunks(&data);
-    // Ordered offsets are essential: reconciliation sets cannot reconstruct a file.
-    let mut at = 0usize;
-    for (offset, length, _) in &chunks {
-        if *offset != at || *length == 0 || *length > 262144 {
-            return Err("chunk plan coverage".into());
-        }
-        at = at.checked_add(*length).ok_or("chunk extent overflow")?;
-    }
-    if at != data.len() {
-        return Err("chunk plan coverage".into());
-    }
-    println!("fastcdc-v2020-4.0.1 16384 65536 262144 {} {}", data.len(), hex_digest(&sha256(&data)));
-    for (offset, length, digest) in chunks {
-        println!("{offset} {length} {}", hex_digest(&digest));
-    }
+fn chunk_plan(path: &Path, executable: &str) -> Result<()> {
+    // Shared production transfer plan; keep the upstream local chunker only
+    // as the separately reproducible benchmark oracle.
+    let status = std::process::Command::new(executable)
+        .arg("chunk-plan")
+        .arg(path)
+        .status()?;
+    if !status.success() { return Err("shared chunk plan failed".into()); }
     Ok(())
 }
 fn main() -> Result<()> {
@@ -182,7 +158,7 @@ fn main() -> Result<()> {
         [_,cmd,dir] if cmd=="bench-fixture" => fixture(Path::new(dir),false,false)?,
         [_,cmd,dir,changed] if cmd=="bench-fixture" && changed=="--changed" => fixture(Path::new(dir),true,false)?,
         [_,cmd,dir,mode] if cmd=="bench-fixture" && (mode=="--publish" || mode=="--publish-changed") => fixture(Path::new(dir),mode=="--publish-changed",true)?,
-        [_, cmd, path] if cmd == "chunk-plan" => chunk_plan(Path::new(path))?,
+        [_, cmd, path, executable] if cmd == "chunk-plan" => chunk_plan(Path::new(path), executable)?,
         [_,cmd] if cmd=="bench-chunk" => {
             let mut source=Vec::with_capacity(16*1024*1024);
             for i in 0u64..(16*1024*1024/32){source.extend_from_slice(&sha256(&i.to_le_bytes()));}
@@ -268,7 +244,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(
-                "usage: shard-sync verify DIR | index DIR NEW_INDEX_DIR WIREFOLD_INVENTORY | diff LOCAL REMOTE | bench N K | bench-fixture DIR | bench-chunk | chunk-plan FILE"
+                "usage: shard-sync verify DIR | index DIR NEW_INDEX_DIR WIREFOLD_INVENTORY | diff LOCAL REMOTE | bench N K | bench-fixture DIR | bench-chunk | chunk-plan FILE WIREFOLD_INVENTORY"
                     .into(),
             )
         }
